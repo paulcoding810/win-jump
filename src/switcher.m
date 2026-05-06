@@ -125,10 +125,10 @@
 
 - (bool)activatePrevious {
     if (_history_count < 2) return NO;
-    
-    _history_count--;
-    const char *prev = _history[_history_count];
-    
+
+    _history_count--;                              // discard current app
+    const char *prev = _history[_history_count - 1]; // activate new last
+
     return [self activateApp:prev];
 }
 
@@ -164,4 +164,21 @@ bool switcher_activate_previous(Switcher *sw) {
 
 void switcher_reload_config(Switcher *sw) {
     [sw->impl reloadConfig];
+}
+
+void switcher_list_apps(void) {
+    @autoreleasepool {
+        NSArray<NSRunningApplication *> *apps =
+            [[NSWorkspace sharedWorkspace].runningApplications
+                sortedArrayUsingDescriptors:@[
+                    [NSSortDescriptor sortDescriptorWithKey:@"localizedName"
+                                                 ascending:YES]
+                ]];
+        for (NSRunningApplication *app in apps) {
+            NSString *name = app.localizedName;
+            NSString *bid  = app.bundleIdentifier;
+            if (name && bid)
+                printf("%-40s %s\n", name.UTF8String, bid.UTF8String);
+        }
+    }
 }

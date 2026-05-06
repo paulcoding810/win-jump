@@ -213,6 +213,10 @@ static void cmd_install(void) {
     printf("Installed to %s\n", plist_path);
 }
 
+static void cmd_apps(void) {
+    switcher_list_apps();
+}
+
 static void cmd_edit(void) {
     const char *editor = getenv("EDITOR");
     if (!editor) editor = "vi";
@@ -255,6 +259,7 @@ int main(int argc, char **argv) {
         printf("  status       Show daemon status\n");
         printf("  install      Install launchd plist\n");
         printf("  edit         Edit ~/.winjumprc\n");
+        printf("  apps         List running apps and their bundle IDs\n");
         printf("  check        Check permissions and config\n");
         printf("  help         Show this help\n");
         return 0;
@@ -279,6 +284,8 @@ int main(int argc, char **argv) {
         cmd_install();
     } else if (strcmp(cmd, "edit") == 0) {
         cmd_edit();
+    } else if (strcmp(cmd, "apps") == 0) {
+        cmd_apps();
     } else if (strcmp(cmd, "check") == 0) {
         cmd_check();
     } else {
