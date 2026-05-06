@@ -1,3 +1,4 @@
 *.o
-winjump
+bin/
+obj/
 .claude/

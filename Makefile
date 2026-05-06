@@ -2,24 +2,32 @@ CC=clang
 CFLAGS=-Wall -Wextra -O2
 OBJCFLAGS=-Wall -Wextra -O2 -fobjc-arc
 FRAMEWORKS=-framework ApplicationServices -framework Cocoa -framework Security -framework Foundation
-TARGET=winjump
+BIN_DIR=bin
+OBJ_DIR=obj
+TARGET=$(BIN_DIR)/winjump
 SRCS=src/main.c src/config.c src/hotkey.c src/ipc.c src/util.c
 OBJC_SRCS=src/switcher.m
-OBJS=$(SRCS:.c=.o) $(OBJC_SRCS:.m=.o)
+OBJS=$(patsubst src/%.c,$(OBJ_DIR)/%.o,$(SRCS)) $(patsubst src/%.m,$(OBJ_DIR)/%.o,$(OBJC_SRCS))
 
 all: clean $(TARGET) install
 
-src/%.o: src/%.c
+$(BIN_DIR):
+	mkdir -p $(BIN_DIR)
+
+$(OBJ_DIR):
+	mkdir -p $(OBJ_DIR)
+
+$(OBJ_DIR)/%.o: src/%.c | $(OBJ_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-src/%.o: src/%.m
+$(OBJ_DIR)/%.o: src/%.m | $(OBJ_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
-$(TARGET): $(OBJS)
+$(TARGET): $(BIN_DIR) $(OBJS)
 	$(CC) $(OBJS) $(FRAMEWORKS) -o $(TARGET)
 
 clean:
-	rm -f $(OBJS) $(TARGET)
+	rm -rf $(OBJ_DIR) $(BIN_DIR)
 
 install: $(TARGET)
 	sudo cp $(TARGET) /usr/local/bin/
