@@ -23,5 +23,8 @@ clean:
 
 install: $(TARGET)
 	sudo cp $(TARGET) /usr/local/bin/
+	@echo ""
+	@echo "Binary updated. Run 'winjump trust' to re-grant accessibility."
+	@echo ""
 
 .PHONY: all clean install

@@ -213,6 +213,16 @@ static void cmd_install(void) {
     printf("Installed to %s\n", plist_path);
 }
 
+static void cmd_trust(void) {
+    printf("Opening System Settings → Privacy & Security → Accessibility\n\n");
+    printf("  1. Find 'winjump' in the list and click  −  to remove it\n");
+    printf("  2. Click  +  → press Cmd+Shift+G → type /usr/local/bin/ → select winjump\n");
+    printf("  3. Toggle it ON\n\n");
+    printf("Then run: winjump stop && winjump start\n\n");
+    printf("Note: you must repeat this after every binary update (sudo cp).\n");
+    system("open 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility'");
+}
+
 static void cmd_apps(void) {
     switcher_list_apps();
 }
@@ -258,6 +268,7 @@ int main(int argc, char **argv) {
         printf("  reload       Reload config (SIGHUP)\n");
         printf("  status       Show daemon status\n");
         printf("  install      Install launchd plist\n");
+        printf("  trust        Re-grant accessibility (run after every update)\n");
         printf("  edit         Edit ~/.winjumprc\n");
         printf("  apps         List running apps and their bundle IDs\n");
         printf("  check        Check permissions and config\n");
@@ -282,6 +293,8 @@ int main(int argc, char **argv) {
         cmd_status();
     } else if (strcmp(cmd, "install") == 0) {
         cmd_install();
+    } else if (strcmp(cmd, "trust") == 0) {
+        cmd_trust();
     } else if (strcmp(cmd, "edit") == 0) {
         cmd_edit();
     } else if (strcmp(cmd, "apps") == 0) {
