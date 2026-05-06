@@ -36,13 +36,31 @@ static void hotkey_callback(char key, void *userdata) {
 }
 
 static Config *g_config_ptr = NULL;
+static HotkeyListener *g_listener = NULL;
+
+static void stop_daemon(void) {
+    // Disable the event tap immediately so keys pass through before the run
+    // loop has a chance to stop — prevents the Mac becoming unresponsive.
+    if (g_listener) {
+        hotkey_stop(g_listener);
+        g_listener = NULL;
+    }
+    CFRunLoopStop(CFRunLoopGetCurrent());
+}
 
 static void daemon_timer(CFRunLoopTimerRef timer, void *info) {
     (void)timer;
     (void)info;
 
     if (!g_running) {
-        CFRunLoopStop(CFRunLoopGetCurrent());
+        stop_daemon();
+        return;
+    }
+
+    // Detect mid-session accessibility revocation.
+    if (!check_accessibility_permission()) {
+        log_message("Accessibility permission revoked — stopping daemon");
+        stop_daemon();
         return;
     }
 
@@ -59,8 +77,7 @@ static void daemon_timer(CFRunLoopTimerRef timer, void *info) {
 
 static void daemon_run(void) {
     if (!check_accessibility_permission()) {
-        fprintf(stderr, "Accessibility permission required. Please grant access in System Settings → Privacy & Security → Accessibility.\n");
-        request_accessibility_permission();
+        fprintf(stderr, "Accessibility permission required. Run 'winjump check' to grant access.\n");
         sleep(30);  // back off before launchd restarts us
         exit(1);
     }
@@ -87,6 +104,7 @@ static void daemon_run(void) {
         log_message("Failed to start hotkey listener");
         exit(1);
     }
+    g_listener = &listener;
 
     if (!ipc_server_init(&g_ipc, get_socket_path())) {
         log_message("Failed to init IPC server");
@@ -111,7 +129,10 @@ static void daemon_run(void) {
 
     log_message("Daemon stopping");
     CFRelease(timer);
-    hotkey_stop(&listener);
+    if (g_listener) {          // may have already been stopped by stop_daemon()
+        hotkey_stop(g_listener);
+        g_listener = NULL;
+    }
     ipc_server_stop(&g_ipc);
     switcher_destroy(g_switcher);
     g_config_ptr = NULL;
@@ -202,7 +223,9 @@ static void cmd_edit(void) {
 }
 
 static void cmd_check(void) {
-    printf("Accessibility: %s\n", check_accessibility_permission() ? "OK" : "NOT GRANTED");
+    bool accessible = check_accessibility_permission();
+    printf("Accessibility: %s\n", accessible ? "OK" : "NOT GRANTED");
+    if (!accessible) request_accessibility_permission();
     printf("Config: %s\n", get_config_path());
     
     if (access(get_config_path(), F_OK) == 0) {

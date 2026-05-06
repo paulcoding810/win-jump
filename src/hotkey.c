@@ -38,6 +38,20 @@ static CGEventRef event_tap_callback(CGEventTapProxy proxy, CGEventType type,
                                       CGEventRef event, void *refcon) {
     HotkeyListener *listener = (HotkeyListener *)refcon;
     
+    if (type == kCGEventTapDisabledByTimeout) {
+        // Tap was disabled because the callback was too slow; re-enable it.
+        hotkey_log("Event tap disabled by timeout, re-enabling");
+        CGEventTapEnable(listener->tap, true);
+        return event;
+    }
+
+    if (type == kCGEventTapDisabledByUserInput) {
+        // Accessibility was revoked. The timer will detect this and stop the
+        // daemon cleanly. Do NOT consume the event (event is NULL here anyway).
+        hotkey_log("Event tap disabled by user (accessibility revoked)");
+        return event;
+    }
+
     if (type != kCGEventKeyDown) {
         return event;
     }
