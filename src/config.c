@@ -1,0 +1,85 @@
+#include "config.h"
+#include "util.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <ctype.h>
+
+void config_default(Config *cfg) {
+    cfg->count = 0;
+}
+
+bool config_load(const char *path, Config *cfg) {
+    config_default(cfg);
+    
+    FILE *f = fopen(path, "r");
+    if (!f) {
+        log_message("Config file not found: %s", path);
+        return false;
+    }
+    
+    char line[512];
+    int line_num = 0;
+    bool in_keymap = false;
+    
+    while (fgets(line, sizeof(line), f)) {
+        line_num++;
+        
+        char *p = line;
+        while (*p && isspace(*p)) p++;
+        
+        if (*p == '#' || *p == '\0') continue;
+        
+        if (strncmp(p, "[keymap]", 8) == 0) {
+            in_keymap = true;
+            log_message("Entering keymap section at line %d", line_num);
+            continue;
+        }
+        
+        if (strncmp(p, "[", 1) == 0) {
+            in_keymap = false;
+            log_message("Leaving keymap section at line %d", line_num);
+            continue;
+        }
+        
+        if (!in_keymap) continue;
+        
+        char key = 0;
+        char bundle_id[MAX_BUNDLE_ID] = {0};
+        
+        if (sscanf(p, "%c = \"%255[^\"]\"", &key, bundle_id) == 2 ||
+            sscanf(p, "%c = %255[^ \t\n#]", &key, bundle_id) == 2) {
+            
+            if (!isalpha(key)) {
+                log_message("Invalid key at line %d: %c", line_num, key);
+                continue;
+            }
+            
+            key = tolower(key);
+            
+            if (cfg->count < MAX_BINDINGS) {
+                cfg->bindings[cfg->count].key = key;
+                strncpy(cfg->bindings[cfg->count].bundle_id, bundle_id, MAX_BUNDLE_ID - 1);
+                cfg->count++;
+            }
+        }
+    }
+    
+    fclose(f);
+    log_message("Loaded %d bindings from %s", cfg->count, path);
+    return true;
+}
+
+void config_free(Config *cfg) {
+    cfg->count = 0;
+}
+
+const char *config_lookup(Config *cfg, char key) {
+    key = tolower(key);
+    for (int i = 0; i < cfg->count; i++) {
+        if (cfg->bindings[i].key == key) {
+            return cfg->bindings[i].bundle_id;
+        }
+    }
+    return NULL;
+}
