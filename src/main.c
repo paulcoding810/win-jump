@@ -163,13 +163,13 @@ static void cmd_status(void) {
     IPCClient client;
     if (ipc_client_connect(&client, get_socket_path())) {
         ipc_client_send(&client, "status\n");
-        char buf[4096];
+        char buf[8192];
         if (ipc_client_recv(&client, buf, sizeof(buf))) {
-            printf("%s\n", buf);
+            printf("%s", buf);
         }
         ipc_client_close(&client);
     } else {
-        printf("Daemon not running\n");
+        printf("○ WinJump not running\n");
     }
 }
 

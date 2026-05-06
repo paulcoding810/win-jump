@@ -72,25 +72,39 @@ bool ipc_server_handle(IPCServer *server, Config *config) {
     
     buf[n] = '\0';
     
-    char response[2048] = {0};
-    
+    char response[8192] = {0};
+    char *p = response;
+    size_t left = sizeof(response);
+
+#define APPEND(...) do { \
+    int _n = snprintf(p, left, __VA_ARGS__); \
+    if (_n > 0) { p += _n; left -= (size_t)_n; } \
+} while (0)
+
     if (strncmp(buf, "status", 6) == 0) {
-        snprintf(response, sizeof(response), "{\"bindings\":[");
-        for (int i = 0; i < config->count; i++) {
-            snprintf(response + strlen(response), 
-                     sizeof(response) - strlen(response),
-                     "{\"key\":\"%c\",\"bundle\":\"%s\"}%s",
-                     config->bindings[i].key,
-                     config->bindings[i].bundle_id,
-                     i < config->count - 1 ? "," : "");
+        APPEND("● WinJump running\n\n");
+        APPEND("  Trigger   Ctrl + Option + key\n");
+        APPEND("  Config    %s\n", get_config_path());
+        APPEND("\n");
+        if (config->count == 0) {
+            APPEND("  No bindings configured.\n");
+        } else {
+            APPEND("  Bindings (%d)\n", config->count);
+            for (int i = 0; i < config->count; i++) {
+                APPEND("    %c  →  %s\n",
+                       config->bindings[i].key,
+                       config->bindings[i].bundle_id);
+            }
         }
-        strcat(response, "]}\n");
+        APPEND("    -  →  previous app\n");
     } else if (strncmp(buf, "reload", 6) == 0) {
         config_load(get_config_path(), config);
-        snprintf(response, sizeof(response), "{\"status\":\"reloaded\"}\n");
+        APPEND("Config reloaded.\n");
     } else {
-        snprintf(response, sizeof(response), "{\"error\":\"unknown command\"}\n");
+        APPEND("Unknown command.\n");
     }
+
+#undef APPEND
     
     write(client_fd, response, strlen(response));
     close(client_fd);
