@@ -1,17 +1,17 @@
 #ifndef HOTKEY_H
 #define HOTKEY_H
 
-#include <stdbool.h>
-#include <CoreFoundation/CoreFoundation.h>
 #include "config.h"
+#include <CoreFoundation/CoreFoundation.h>
+#include <stdbool.h>
 
 typedef bool (*HotkeyCallback)(char key, void *userdata);
 
 typedef struct {
-    HotkeyCallback callback;
-    void *userdata;
-    CFRunLoopSourceRef source;
-    CFMachPortRef tap;
+  HotkeyCallback callback;
+  void *userdata;
+  CFRunLoopSourceRef source;
+  CFMachPortRef tap;
 } HotkeyListener;
 
 bool hotkey_init(HotkeyListener *listener, HotkeyCallback cb, void *userdata);

@@ -1,17 +1,17 @@
 #ifndef IPC_H
 #define IPC_H
 
+#include "config.h"
 #include <stdbool.h>
 #include <stddef.h>
-#include "config.h"
 
 typedef struct {
-    int listen_fd;
-    char socket_path[256];
+  int listen_fd;
+  char socket_path[256];
 } IPCServer;
 
 typedef struct {
-    int fd;
+  int fd;
 } IPCClient;
 
 bool ipc_server_init(IPCServer *server, const char *path);

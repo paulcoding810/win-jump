@@ -7,14 +7,14 @@
 #define MAX_BUNDLE_ID 256
 
 typedef struct {
-    char key;
-    char bundle_id[MAX_BUNDLE_ID];
+  char key;
+  char bundle_id[MAX_BUNDLE_ID];
 } Binding;
 
 typedef struct {
-    Binding bindings[MAX_BINDINGS];
-    int count;
-    char back_key;
+  Binding bindings[MAX_BINDINGS];
+  int count;
+  char back_key;
 } Config;
 
 bool config_load(const char *path, Config *cfg);
