@@ -78,14 +78,39 @@
     if (config) memcpy(&_config, config, sizeof(Config));
 }
 
+- (bool)raiseNextWindow:(NSRunningApplication *)app {
+    AXUIElementRef axApp = AXUIElementCreateApplication(app.processIdentifier);
+    CFArrayRef windows = NULL;
+    AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute, (CFTypeRef *)&windows);
+
+    bool raised = false;
+    if (windows) {
+        CFIndex count = CFArrayGetCount(windows);
+        if (count > 1) {
+            // windows are Z-ordered front-to-back; index 1 is the next one back
+            AXUIElementRef next = (AXUIElementRef)CFArrayGetValueAtIndex(windows, 1);
+            raised = (AXUIElementPerformAction(next, kAXRaiseAction) == kAXErrorSuccess);
+        }
+        CFRelease(windows);
+    }
+    CFRelease(axApp);
+    return raised;
+}
+
 - (bool)activateApp:(const char *)bundle_id {
     @autoreleasepool {
         NSString *bid = [NSString stringWithUTF8String:bundle_id];
-        
+
         NSArray *apps = [NSRunningApplication runningApplicationsWithBundleIdentifier:bid];
-        
+
         if (apps.count > 0) {
             NSRunningApplication *app = apps.firstObject;
+
+            // Already frontmost — raise the next window instead of re-activating
+            if (app.active) {
+                return [self raiseNextWindow:app];
+            }
+
             [self pushHistory:bundle_id];
             _self_initiated = YES;
             return [app activateWithOptions:NSApplicationActivateAllWindows];
