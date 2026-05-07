@@ -11,6 +11,8 @@
 #include <errno.h>
 #include <CoreFoundation/CoreFoundation.h>
 
+#define WINJUMP_VERSION "0.1.0"
+
 static Switcher *g_switcher = NULL;
 static IPCServer g_ipc = {0};
 static volatile sig_atomic_t g_reload = 0;
@@ -270,6 +272,10 @@ static void cmd_check(void) {
     printf("Data dir: %s\n", get_data_dir());
 }
 
+static void cmd_version(void) {
+    printf("winjump %s\n", WINJUMP_VERSION);
+}
+
 int main(int argc, char **argv) {
     const char *cmd = (argc < 2) ? "daemon" : argv[1];
     
@@ -288,6 +294,7 @@ int main(int argc, char **argv) {
         printf("  edit         Edit ~/.winjumprc\n");
         printf("  apps         List running apps and their bundle IDs\n");
         printf("  check        Check permissions and config\n");
+        printf("  version      Show version\n");
         printf("  help         Show this help\n");
         return 0;
     }
@@ -319,6 +326,8 @@ int main(int argc, char **argv) {
         cmd_apps();
     } else if (strcmp(cmd, "check") == 0) {
         cmd_check();
+    } else if (strcmp(cmd, "version") == 0) {
+        cmd_version();
     } else {
         printf("Unknown command: %s\n", cmd);
         return 1;
