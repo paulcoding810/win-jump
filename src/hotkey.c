@@ -88,11 +88,11 @@ static CGEventRef event_tap_callback(CGEventTapProxy proxy, CGEventType type,
     }
     hotkey_log("Hotkey triggered: ctrl+shift+%c (keycode=%d)", key, keycode);
     
-    if (listener->callback) {
-        listener->callback(key, listener->userdata);
+    if (listener->callback && listener->callback(key, listener->userdata)) {
+        return NULL;  // consumed
     }
-    
-    return NULL;
+
+    return event;  // not handled — pass through
 }
 
 bool hotkey_init(HotkeyListener *listener, HotkeyCallback cb, void *userdata) {

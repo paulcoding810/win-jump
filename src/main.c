@@ -21,18 +21,19 @@ static void signal_handler(int sig) {
     if (sig == SIGTERM || sig == SIGINT) g_running = 0;
 }
 
-static void hotkey_callback(char key, void *userdata) {
+static bool hotkey_callback(char key, void *userdata) {
     Config *config = (Config *)userdata;
-    
+
     if (key == '-') {
-        switcher_activate_previous(g_switcher);
-        return;
+        return switcher_activate_previous(g_switcher);
     }
-    
+
     const char *bundle_id = config_lookup(config, key);
     if (bundle_id) {
-        switcher_activate(g_switcher, bundle_id);
+        return switcher_activate(g_switcher, bundle_id);
     }
+
+    return false;  // unbound key — don't consume the event
 }
 
 static Config *g_config_ptr = NULL;

@@ -5,7 +5,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include "config.h"
 
-typedef void (*HotkeyCallback)(char key, void *userdata);
+typedef bool (*HotkeyCallback)(char key, void *userdata);
 
 typedef struct {
     HotkeyCallback callback;
