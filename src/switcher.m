@@ -13,6 +13,9 @@
     char _history[MAX_HISTORY][MAX_BUNDLE_ID];
     int _history_count;
     BOOL _self_initiated;
+    // window cycling state
+    char _cycle_bundle_id[MAX_BUNDLE_ID];
+    int  _cycle_index;   // index of the window to raise on next cycle press
 }
 - (void)setConfig:(Config *)config;
 - (bool)activateApp:(const char *)bundle_id;
@@ -27,6 +30,8 @@
     if (self) {
         _history_count = 0;
         _self_initiated = NO;
+        _cycle_bundle_id[0] = '\0';
+        _cycle_index = 1;
         config_default(&_config);
         
         [[NSWorkspace sharedWorkspace].notificationCenter
@@ -78,23 +83,28 @@
     if (config) memcpy(&_config, config, sizeof(Config));
 }
 
-- (bool)raiseNextWindow:(NSRunningApplication *)app {
+// Raises windows[index] and switches to its Space (handles fullscreen).
+// Wraps index into [1, count-1]. Returns index used, or -1 if only one window.
+- (int)raiseWindowAtIndex:(int)index forApp:(NSRunningApplication *)app {
     AXUIElementRef axApp = AXUIElementCreateApplication(app.processIdentifier);
     CFArrayRef windows = NULL;
     AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute, (CFTypeRef *)&windows);
 
-    bool raised = false;
+    int used = -1;
     if (windows) {
         CFIndex count = CFArrayGetCount(windows);
         if (count > 1) {
-            // windows are Z-ordered front-to-back; index 1 is the next one back
-            AXUIElementRef next = (AXUIElementRef)CFArrayGetValueAtIndex(windows, 1);
-            raised = (AXUIElementPerformAction(next, kAXRaiseAction) == kAXErrorSuccess);
+            int idx = ((index - 1) % (int)(count - 1)) + 1;  // wrap into [1, count-1]
+            AXUIElementRef win = (AXUIElementRef)CFArrayGetValueAtIndex(windows, idx);
+            AXUIElementPerformAction(win, kAXRaiseAction);
+            // activate triggers Space switch for fullscreen windows
+            [app activateWithOptions:NSApplicationActivateIgnoringOtherApps];
+            used = idx;
         }
         CFRelease(windows);
     }
     CFRelease(axApp);
-    return raised;
+    return used;
 }
 
 - (bool)activateApp:(const char *)bundle_id {
@@ -106,11 +116,16 @@
         if (apps.count > 0) {
             NSRunningApplication *app = apps.firstObject;
 
-            // Already frontmost — raise the next window instead of re-activating
-            if (app.active) {
-                return [self raiseNextWindow:app];
+            if (app.active && strcmp(bundle_id, _cycle_bundle_id) == 0) {
+                // Same app pressed again while already frontmost — cycle to next window.
+                int used = [self raiseWindowAtIndex:_cycle_index forApp:app];
+                if (used >= 0) _cycle_index = used + 1;  // advance for next press
+                return used >= 0;
             }
 
+            // Different app or first press — normal activate, reset cycle state.
+            strncpy(_cycle_bundle_id, bundle_id, MAX_BUNDLE_ID - 1);
+            _cycle_index = 1;
             [self pushHistory:bundle_id];
             _self_initiated = YES;
             return [app activateWithOptions:NSApplicationActivateAllWindows];
