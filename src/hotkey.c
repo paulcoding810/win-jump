@@ -83,10 +83,10 @@ static CGEventRef event_tap_callback(CGEventTapProxy proxy, CGEventType type,
 
     char key = (keycode < 128) ? keycode_map[keycode] : 0;
     if (!key) {
-        hotkey_log("Left Ctrl+Shift + unbound keycode=%d", keycode);
+        hotkey_log("Left Ctrl+Option + unbound keycode=%d", keycode);
         return event;
     }
-    hotkey_log("Hotkey triggered: ctrl+shift+%c (keycode=%d)", key, keycode);
+    hotkey_log("Hotkey triggered: ctrl+option+%c (keycode=%d)", key, keycode);
     
     if (listener->callback && listener->callback(key, listener->userdata)) {
         return NULL;  // consumed

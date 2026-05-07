@@ -52,14 +52,23 @@
         _self_initiated = NO;
         return;
     }
-    
+
     NSRunningApplication *app = notification.userInfo[NSWorkspaceApplicationKey];
     if (!app) return;
-    
+
     NSString *bundleId = app.bundleIdentifier;
     if (!bundleId) return;
-    
-    [self pushHistory:[bundleId UTF8String]];
+
+    // Reset cycle state when a different app is activated (e.g., via Cmd+Tab,
+    // clicking, or any other mechanism). This prevents stale cycle state from
+    // causing unexpected behavior.
+    const char *bid = bundleId.UTF8String;
+    if (strcmp(bid, _cycle_bundle_id) != 0) {
+        _cycle_bundle_id[0] = '\0';
+        _cycle_index = 1;
+    }
+
+    [self pushHistory:bid];
 }
 
 - (void)pushHistory:(const char *)bundle_id {
@@ -96,8 +105,10 @@
         if (count > 1) {
             int idx = ((index - 1) % (int)(count - 1)) + 1;  // wrap into [1, count-1]
             AXUIElementRef win = (AXUIElementRef)CFArrayGetValueAtIndex(windows, idx);
-            AXUIElementPerformAction(win, kAXRaiseAction);
-            // activate triggers Space switch for fullscreen windows
+            // Set the target window as focused so macOS knows which Space to switch to.
+            // kAXRaiseAction alone only reorders within the current Space.
+            AXUIElementSetAttributeValue(win, kAXMainAttribute, kCFBooleanTrue);
+            AXUIElementSetAttributeValue(axApp, kAXFocusedWindowAttribute, win);
             [app activateWithOptions:NSApplicationActivateIgnoringOtherApps];
             used = idx;
         }
