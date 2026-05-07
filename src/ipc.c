@@ -63,6 +63,19 @@ bool ipc_server_handle(IPCServer *server, Config *config) {
         return false;
     }
     
+    uid_t peer_uid;
+    gid_t peer_gid;
+    if (getpeereid(client_fd, &peer_uid, &peer_gid) != 0) {
+        log_message("Failed to get IPC peer credentials: %s", strerror(errno));
+        close(client_fd);
+        return false;
+    }
+    if (peer_uid != getuid()) {
+        log_message("Unauthorized IPC connection from uid %d (expected %d)", peer_uid, getuid());
+        close(client_fd);
+        return false;
+    }
+    
     char buf[1024] = {0};
     ssize_t n = read(client_fd, buf, sizeof(buf) - 1);
     if (n <= 0) {

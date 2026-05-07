@@ -40,8 +40,6 @@ static Config *g_config_ptr = NULL;
 static HotkeyListener *g_listener = NULL;
 
 static void stop_daemon(void) {
-    // Disable the event tap immediately so keys pass through before the run
-    // loop has a chance to stop — prevents the Mac becoming unresponsive.
     if (g_listener) {
         hotkey_stop(g_listener);
         g_listener = NULL;
@@ -58,7 +56,6 @@ static void daemon_timer(CFRunLoopTimerRef timer, void *info) {
         return;
     }
 
-    // Detect mid-session accessibility revocation.
     if (!check_accessibility_permission()) {
         log_message("Accessibility permission revoked — stopping daemon");
         stop_daemon();
@@ -79,7 +76,7 @@ static void daemon_timer(CFRunLoopTimerRef timer, void *info) {
 static void daemon_run(void) {
     if (!check_accessibility_permission()) {
         fprintf(stderr, "Accessibility permission required. Run 'winjump check' to grant access.\n");
-        sleep(30);  // back off before launchd restarts us
+        sleep(30);
         exit(1);
     }
     
@@ -214,6 +211,23 @@ static void cmd_install(void) {
     printf("Installed to %s\n", plist_path);
 }
 
+static void cmd_uninstall(void) {
+    const char *home = getenv("HOME");
+    if (!home) { fprintf(stderr, "HOME not set\n"); return; }
+
+    // Stop daemon first
+    cmd_stop();
+
+    char plist_path[512];
+    snprintf(plist_path, sizeof(plist_path), "%s/Library/LaunchAgents/com.user.winjump.plist", home);
+    
+    if (unlink(plist_path) == 0) {
+        printf("Removed %s\n", plist_path);
+    } else {
+        fprintf(stderr, "Failed to remove %s: %s\n", plist_path, strerror(errno));
+    }
+}
+
 static void cmd_trust(void) {
     printf("Opening System Settings → Privacy & Security → Accessibility\n\n");
     printf("  1. Find 'winjump' in the list and click  −  to remove it\n");
@@ -269,6 +283,7 @@ int main(int argc, char **argv) {
         printf("  reload       Reload config (SIGHUP)\n");
         printf("  status       Show daemon status\n");
         printf("  install      Install launchd plist\n");
+        printf("  uninstall    Remove launchd plist and stop daemon\n");
         printf("  trust        Re-grant accessibility (run after every update)\n");
         printf("  edit         Edit ~/.winjumprc\n");
         printf("  apps         List running apps and their bundle IDs\n");
@@ -277,7 +292,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     
-    // Set interactive mode for foreground commands
+    // Set interactive mode for non-daemon commands
     if (strcmp(cmd, "daemon") != 0) {
         hotkey_set_interactive(true);
     }
@@ -294,6 +309,8 @@ int main(int argc, char **argv) {
         cmd_status();
     } else if (strcmp(cmd, "install") == 0) {
         cmd_install();
+    } else if (strcmp(cmd, "uninstall") == 0) {
+        cmd_uninstall();
     } else if (strcmp(cmd, "trust") == 0) {
         cmd_trust();
     } else if (strcmp(cmd, "edit") == 0) {
