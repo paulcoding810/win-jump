@@ -26,7 +26,7 @@ static void signal_handler(int sig) {
 static bool hotkey_callback(char key, void *userdata) {
     Config *config = (Config *)userdata;
 
-    if (key == '-') {
+    if (key == config->back_key) {
         return switcher_activate_previous(g_switcher);
     }
 
@@ -66,6 +66,7 @@ static void daemon_timer(CFRunLoopTimerRef timer, void *info) {
 
     if (g_reload) {
         g_reload = 0;
+        config_load(get_config_path(), g_config_ptr);
         switcher_reload_config(g_switcher);
         log_message("Config reloaded");
     }

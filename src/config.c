@@ -7,6 +7,7 @@
 
 void config_default(Config *cfg) {
     cfg->count = 0;
+    cfg->back_key = '-';
 }
 
 bool config_load(const char *path, Config *cfg) {
@@ -32,13 +33,22 @@ bool config_load(const char *path, Config *cfg) {
         
         if (strncmp(p, "[keymap]", 8) == 0) {
             in_keymap = true;
-            log_message("Entering keymap section at line %d", line_num);
             continue;
         }
         
         if (strncmp(p, "[", 1) == 0) {
             in_keymap = false;
-            log_message("Leaving keymap section at line %d", line_num);
+            continue;
+        }
+        
+        if (strncmp(p, "back", 4) == 0 && (p[4] == '=' || isspace(p[4]))) {
+            char *eq = p + 4;
+            while (*eq && isspace(*eq)) eq++;
+            if (*eq == '=') {
+                char *val = eq + 1;
+                while (*val && isspace(*val)) val++;
+                if (*val) cfg->back_key = tolower(*val);
+            }
             continue;
         }
         

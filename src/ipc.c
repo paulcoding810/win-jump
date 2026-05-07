@@ -109,7 +109,7 @@ bool ipc_server_handle(IPCServer *server, Config *config) {
                        config->bindings[i].bundle_id);
             }
         }
-        APPEND("    -  →  previous app\n");
+        APPEND("    %c  →  previous app\n", config->back_key);
     } else if (strncmp(buf, "reload", 6) == 0) {
         config_load(get_config_path(), config);
         APPEND("Config reloaded.\n");

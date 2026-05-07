@@ -14,6 +14,7 @@ typedef struct {
 typedef struct {
     Binding bindings[MAX_BINDINGS];
     int count;
+    char back_key;
 } Config;
 
 bool config_load(const char *path, Config *cfg);

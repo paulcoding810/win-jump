@@ -20,15 +20,20 @@ brew install yourusername/winjump/winjump
 Edit `~/.winjumprc`:
 
 ```
+back = -
+
+[keymap]
 a = com.apple.Safari
 c = com.google.Chrome
 t = com.apple.Terminal
 ```
 
+- `back` - Key to switch to previous app (default `-`)
+
 ## Usage
 
 - `ctrl+option+key` - Switch to app
-- `ctrl+option+-` - Switch to previous app
+- `ctrl+option+back` - Switch to previous app
 - `winjump help` - Show usage
 
 ## Build
