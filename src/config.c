@@ -51,8 +51,17 @@ bool config_load(const char *path, Config *cfg) {
         char *val = eq + 1;
         while (*val && isspace(*val))
           val++;
-        if (*val)
-          cfg->back_key = tolower(*val);
+        char value[16] = {0};
+        if (sscanf(val, "\"%15[^\"]\"", value) != 1 &&
+            sscanf(val, "'%15[^']'", value) != 1)
+          sscanf(val, "%15[^ \t\n#]", value);
+        if (strlen(value) == 1 &&
+            (isalpha((unsigned char)value[0]) || value[0] == '-')) {
+          cfg->back_key = tolower((unsigned char)value[0]);
+        } else {
+          log_message("Invalid back key at line %d: '%s' (use a-z or -)",
+                      line_num, value);
+        }
       }
       continue;
     }
@@ -83,6 +92,18 @@ bool config_load(const char *path, Config *cfg) {
   }
 
   fclose(f);
+
+  for (int i = 0; i < cfg->count; i++) {
+    if (cfg->bindings[i].key == cfg->back_key) {
+      log_message("Ignoring binding %c = %s: '%c' is the back key",
+                  cfg->back_key, cfg->bindings[i].bundle_id, cfg->back_key);
+      memmove(&cfg->bindings[i], &cfg->bindings[i + 1],
+              (cfg->count - i - 1) * sizeof(Binding));
+      cfg->count--;
+      i--;
+    }
+  }
+
   log_message("Loaded %d bindings from %s", cfg->count, path);
   return true;
 }

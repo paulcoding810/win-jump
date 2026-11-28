@@ -11,7 +11,9 @@
 #include <string.h>
 #include <unistd.h>
 
+#ifndef WINJUMP_VERSION
 #define WINJUMP_VERSION "0.1.0"
+#endif
 
 static Switcher *g_switcher = NULL;
 static IPCServer g_ipc = {0};
