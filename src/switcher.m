@@ -43,9 +43,12 @@ static NSString *app_display_name(NSURL *url) {
   // window cycling state
   char _cycle_bundle_id[MAX_BUNDLE_ID];
   int _cycle_index; // index of the window to raise on next cycle press
+  NSMutableDictionary<NSString *, NSString *> *_resolved_names;
+  BOOL _warned_no_ax;
 }
 - (bool)activateApp:(const char *)bundle_id;
 - (bool)activatePrevious;
+- (void)clearCache;
 @end
 
 @implementation SwitcherImpl
@@ -57,6 +60,7 @@ static NSString *app_display_name(NSURL *url) {
     _self_initiated = NO;
     _cycle_bundle_id[0] = '\0';
     _cycle_index = 1;
+    _resolved_names = [NSMutableDictionary dictionary];
 
     [[NSWorkspace sharedWorkspace].notificationCenter
         addObserver:self
@@ -132,7 +136,7 @@ static NSString *app_display_name(NSURL *url) {
       // to. kAXRaiseAction alone only reorders within the current Space.
       AXUIElementSetAttributeValue(win, kAXMainAttribute, kCFBooleanTrue);
       AXUIElementSetAttributeValue(axApp, kAXFocusedWindowAttribute, win);
-      [app activateWithOptions:NSApplicationActivateIgnoringOtherApps];
+      [app activateWithOptions:0];
       used = idx;
     }
     CFRelease(windows);
@@ -154,6 +158,12 @@ static NSString *app_display_name(NSURL *url) {
       if (app.active && strcmp(bundle_id, _cycle_bundle_id) == 0) {
         // Same app pressed again while already frontmost — cycle to next
         // window.
+        if (!check_accessibility_permission()) {
+          if (!_warned_no_ax)
+            log_message("Window cycling needs Accessibility ('winjump trust')");
+          _warned_no_ax = YES;
+          return NO;
+        }
         int used = [self raiseWindowAtIndex:_cycle_index forApp:app];
         if (used >= 0)
           _cycle_index = used + 1; // advance for next press
@@ -168,34 +178,42 @@ static NSString *app_display_name(NSURL *url) {
       return [app activateWithOptions:NSApplicationActivateAllWindows];
     }
 
+    NSString *cached = _resolved_names[bid];
+    if (cached)
+      return [self activateApp:cached.UTF8String];
+
     NSURL *appURL = url_for_bundle_id(bid);
     if (!appURL) {
       char resolved[MAX_BUNDLE_ID];
       if (switcher_resolve_app(bundle_id, resolved, sizeof(resolved), NULL,
                                0) == APP_BY_NAME &&
-          strcmp(resolved, bundle_id) != 0)
+          strcmp(resolved, bundle_id) != 0) {
+        _resolved_names[bid] = [NSString stringWithUTF8String:resolved];
         return [self activateApp:resolved];
+      }
       log_message("App not found: %s", bundle_id);
       return NO;
     }
 
-    NSError *error = nil;
-    NSRunningApplication *newApp = [[NSWorkspace sharedWorkspace]
-        launchApplicationAtURL:appURL
-                       options:NSWorkspaceLaunchDefault
-                 configuration:@{}
-                         error:&error];
-
-    if (newApp) {
-      [self pushHistory:bundle_id];
-      _self_initiated = YES;
-      return YES;
-    }
-
-    NSString *reason = error ? error.localizedDescription : @"unknown error";
-    log_message("Failed to launch %s: %s", bundle_id, reason.UTF8String);
-    return NO;
+    [self pushHistory:bundle_id];
+    _self_initiated = YES;
+    NSString *name = bid;
+    [[NSWorkspace sharedWorkspace]
+        openApplicationAtURL:appURL
+               configuration:[NSWorkspaceOpenConfiguration configuration]
+           completionHandler:^(NSRunningApplication *app, NSError *error) {
+             if (!app)
+               log_message(
+                   "Failed to launch %s: %s", name.UTF8String,
+                   (error ? error.localizedDescription : @"unknown error")
+                       .UTF8String);
+           }];
+    return YES;
   }
+}
+
+- (void)clearCache {
+  [_resolved_names removeAllObjects];
 }
 
 - (bool)activatePrevious {
@@ -230,6 +248,8 @@ void switcher_destroy(Switcher *sw) {
 bool switcher_activate(Switcher *sw, const char *bundle_id) {
   return [sw->impl activateApp:bundle_id];
 }
+
+void switcher_clear_cache(Switcher *sw) { [sw->impl clearCache]; }
 
 bool switcher_activate_previous(Switcher *sw) {
   return [sw->impl activatePrevious];

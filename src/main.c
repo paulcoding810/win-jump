@@ -1,4 +1,5 @@
 #include "config.h"
+#include "daemon.h"
 #include "hotkey.h"
 #include "ipc.h"
 #include "switcher.h"
@@ -16,141 +17,6 @@
 #ifndef WINJUMP_VERSION
 #define WINJUMP_VERSION "0.1.0"
 #endif
-
-static Switcher *g_switcher = NULL;
-static IPCServer g_ipc = {0};
-static volatile sig_atomic_t g_reload = 0;
-static volatile sig_atomic_t g_running = 1;
-
-static void signal_handler(int sig) {
-  if (sig == SIGHUP)
-    g_reload = 1;
-  if (sig == SIGTERM || sig == SIGINT)
-    g_running = 0;
-}
-
-static bool hotkey_callback(char key, void *userdata) {
-  Config *config = (Config *)userdata;
-
-  if (key == config->back_key) {
-    return switcher_activate_previous(g_switcher);
-  }
-
-  const char *bundle_id = config_lookup(config, key);
-  if (bundle_id) {
-    return switcher_activate(g_switcher, bundle_id);
-  }
-
-  return false; // unbound key — don't consume the event
-}
-
-static Config *g_config_ptr = NULL;
-static HotkeyListener *g_listener = NULL;
-
-static void stop_daemon(void) {
-  if (g_listener) {
-    hotkey_stop(g_listener);
-    g_listener = NULL;
-  }
-  CFRunLoopStop(CFRunLoopGetCurrent());
-}
-
-static void daemon_timer(CFRunLoopTimerRef timer, void *info) {
-  (void)timer;
-  (void)info;
-
-  if (!g_running) {
-    stop_daemon();
-    return;
-  }
-
-  if (!check_accessibility_permission()) {
-    log_message("Accessibility permission revoked — stopping daemon");
-    stop_daemon();
-    return;
-  }
-
-  if (g_reload) {
-    g_reload = 0;
-    config_load(get_config_path(), g_config_ptr);
-    log_set_verbose(g_config_ptr->debug);
-    log_message("Config reloaded");
-  }
-
-  if (g_ipc.listen_fd >= 0 && g_config_ptr) {
-    ipc_server_handle(&g_ipc, g_config_ptr);
-  }
-}
-
-static const char *argc0_path(void) {
-  static char path[PATH_MAX];
-  if (!path[0] && !get_executable_path(path, sizeof(path)))
-    strcpy(path, "winjump");
-  return path;
-}
-
-static void daemon_run(void) {
-  if (!check_accessibility_permission()) {
-    fprintf(stderr, "Accessibility permission required. Run 'winjump check' to "
-                    "grant access.\n");
-    sleep(30);
-    exit(1);
-  }
-
-  ensure_data_dir();
-
-  g_switcher = switcher_create();
-  if (!g_switcher) {
-    log_message("Failed to create switcher");
-    exit(1);
-  }
-
-  Config config;
-  config_load(get_config_path(), &config);
-  log_set_verbose(config.debug);
-  g_config_ptr = &config;
-
-  HotkeyListener listener;
-  if (!hotkey_init(&listener, hotkey_callback, &config.modifiers, &config)) {
-    log_message("Failed to init hotkey listener. Grant Accessibility to %s "
-                "('winjump trust').",
-                argc0_path());
-    exit(1);
-  }
-
-  if (!hotkey_start(&listener)) {
-    log_message("Failed to start hotkey listener");
-    exit(1);
-  }
-  g_listener = &listener;
-
-  if (!ipc_server_init(&g_ipc, get_socket_path())) {
-    log_message("Failed to init IPC server");
-  }
-
-  signal(SIGHUP, signal_handler);
-  signal(SIGTERM, signal_handler);
-  signal(SIGINT, signal_handler);
-
-  CFRunLoopTimerContext timer_ctx = {0, NULL, NULL, NULL, NULL};
-  CFRunLoopTimerRef timer = CFRunLoopTimerCreate(
-      kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 0.1, 0.1, 0, 0,
-      daemon_timer, &timer_ctx);
-  CFRunLoopAddTimer(CFRunLoopGetCurrent(), timer, kCFRunLoopCommonModes);
-
-  log_message("Daemon started");
-  CFRunLoopRun();
-
-  log_message("Daemon stopping");
-  CFRelease(timer);
-  if (g_listener) { // may have already been stopped by stop_daemon()
-    hotkey_stop(g_listener);
-    g_listener = NULL;
-  }
-  ipc_server_stop(&g_ipc);
-  switcher_destroy(g_switcher);
-  g_config_ptr = NULL;
-}
 
 #define LABEL "com.user.winjump"
 
@@ -265,9 +131,9 @@ static int diagnose(void) {
     problems++;
   } else if (!problems) {
     printf("  ✗ The launchd agent is loaded but the daemon isn't responding.\n"
-           "    It is probably failing at startup; usually this means "
-           "Accessibility\n"
-           "    isn't granted to the daemon's binary. Run 'winjump trust'.\n");
+           "    It is probably failing at startup; see the errors below and\n"
+           "    %s/launchd.log.\n",
+           get_data_dir());
     problems++;
   }
 
@@ -349,9 +215,14 @@ static int cmd_reload(void) {
   return 1;
 }
 
-static int cmd_status(void) {
-  if (send_command("status\n") == 0)
+static int cmd_status(int argc, char **argv) {
+  bool json = argc > 2 && !strcmp(argv[2], "--json");
+  if (send_command(json ? "status --json\n" : "status\n") == 0)
     return 0;
+  if (json) {
+    printf("{\"running\":false}\n");
+    return 1;
+  }
   printf("○ WinJump not running\n");
   diagnose();
   return 1;
@@ -463,13 +334,17 @@ static int cmd_trust(void) {
   if (slash)
     slash[1] = '\0';
 
+  printf("Accessibility is needed only for cycling an app's windows; hotkeys "
+         "work without it.\n\n");
   printf("Opening System Settings → Privacy & Security → Accessibility\n\n");
   printf("  1. Find 'winjump' in the list and click  −  to remove it\n");
   printf("  2. Click  +  → press Cmd+Shift+G → type %s → select winjump\n",
          dir);
   printf("  3. Toggle it ON\n\n");
   printf("Then run: winjump stop && winjump start\n\n");
-  printf("Note: repeat this after every update of %s.\n", prog);
+  printf("Note: unless builds are signed with a stable certificate (see "
+         "README), repeat this after every update of %s.\n",
+         prog);
   system("open "
          "'x-apple.systempreferences:com.apple.preference.security?Privacy_"
          "Accessibility'");
@@ -515,15 +390,7 @@ static int cmd_check(void) {
 
   bool accessible = check_accessibility_permission();
   printf("Accessibility (this terminal): %s\n",
-         accessible ? "OK" : "NOT GRANTED");
-  if (!accessible) {
-    request_accessibility_permission();
-    problems++;
-  } else if (!hotkey_can_create_tap()) {
-    printf("  ✗ Accessibility is granted but a keyboard event tap can't be "
-           "created.\n    Check Privacy & Security → Input Monitoring.\n");
-    problems++;
-  }
+         accessible ? "OK" : "not granted (only needed for window cycling)");
 
   printf("\nConfig: %s\n", get_config_path());
   if (access(get_config_path(), F_OK) != 0) {
@@ -559,6 +426,17 @@ static int cmd_check(void) {
     }
     printf("    ✓ %c  →  previous app\n", config.back_key);
 
+    if (!daemon_reachable()) {
+      char failed[MAX_BINDINGS + 2];
+      if (hotkeys_register(&config, failed, sizeof(failed)) > 0) {
+        printf("  ✗ Can't register hotkeys for: %s (another app may own the "
+               "chord)\n",
+               failed);
+        problems++;
+      }
+      hotkeys_unregister_all();
+    }
+
     if (config.warning_count > 0) {
       printf("  Warnings (%d):\n", config.warning_count);
       for (int i = 0; i < config.warning_count; i++)
@@ -593,11 +471,12 @@ static void print_help(void) {
   printf("  install      Install the launchd agent for this binary\n");
   printf("  start        Start the daemon via launchd\n");
   printf("  stop         Stop the daemon\n");
-  printf("  reload       Reload ~/.winjumprc without restarting\n");
-  printf("  status       Show bindings, or why the daemon isn't running\n");
+  printf("  reload       Reload ~/.winjumprc now (saving it also reloads)\n");
+  printf("  status [--json]\n");
+  printf("               Show bindings, or why the daemon isn't running\n");
   printf("  uninstall    Stop the daemon and remove the launchd agent\n");
-  printf("  trust        Re-grant Accessibility (after every binary update)\n");
-  printf("  edit         Edit ~/.winjumprc (reloads if the daemon runs)\n");
+  printf("  trust        Grant Accessibility (needed for window cycling)\n");
+  printf("  edit         Edit ~/.winjumprc\n");
   printf("  apps [-i] [name]\n");
   printf("               List running apps; -i/--installed or a name searches "
          "installed apps\n");
@@ -605,7 +484,8 @@ static void print_help(void) {
   printf("  version      Show version\n");
   printf("  help         Show this help\n\n");
   printf("Pressing an app's key again cycles its windows; apps that aren't "
-         "running are launched.\n");
+         "running are launched.\nThe config reloads automatically when "
+         "saved.\n");
   printf("Log: %s\n", get_log_path());
 }
 
@@ -621,6 +501,7 @@ int main(int argc, char **argv) {
 
   if (!strcmp(cmd, "daemon")) {
     log_set_echo(isatty(STDERR_FILENO));
+    signal(SIGPIPE, SIG_IGN);
     daemon_run();
     return 0;
   }
@@ -631,7 +512,7 @@ int main(int argc, char **argv) {
   if (!strcmp(cmd, "reload"))
     return cmd_reload();
   if (!strcmp(cmd, "status"))
-    return cmd_status();
+    return cmd_status(argc, argv);
   if (!strcmp(cmd, "install"))
     return cmd_install();
   if (!strcmp(cmd, "uninstall"))

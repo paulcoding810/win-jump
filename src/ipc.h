@@ -16,7 +16,13 @@ typedef struct {
 
 bool ipc_server_init(IPCServer *server, const char *path);
 void ipc_server_stop(IPCServer *server);
-bool ipc_server_handle(IPCServer *server, Config *config);
+typedef struct {
+  Config *config;
+  void (*reload)(void);
+  const char *hotkey_failures; // keys that couldn't be registered
+} IPCContext;
+
+bool ipc_server_handle(IPCServer *server, const IPCContext *ctx);
 
 bool ipc_client_connect(IPCClient *client, const char *path);
 void ipc_client_close(IPCClient *client);
