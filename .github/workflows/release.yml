@@ -1,0 +1,62 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get version
+        id: version
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          echo "TAG=$TAG" >> "$GITHUB_OUTPUT"
+          echo "VERSION=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        run: |
+          make WERROR=1 test
+          make universal WERROR=1 VERSION=${{ steps.version.outputs.VERSION }}
+
+      - name: Verify version
+        run: |
+          test "$(bin/winjump version)" = "winjump ${{ steps.version.outputs.VERSION }}"
+          lipo -info bin/winjump
+
+      - name: Create release archive
+        run: tar -czf winjump-${{ steps.version.outputs.TAG }}-macos.tar.gz -C bin winjump
+
+      - name: Generate SHA256
+        id: sha
+        run: echo "SHA256=$(shasum -a 256 winjump-${{ steps.version.outputs.TAG }}-macos.tar.gz | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: winjump-${{ steps.version.outputs.TAG }}-macos.tar.gz
+          body: |
+            ## WinJump ${{ steps.version.outputs.TAG }}
+
+            Universal binary (Apple Silicon + Intel).
+
+            ```bash
+            tar -xzf winjump-${{ steps.version.outputs.TAG }}-macos.tar.gz
+            mkdir -p ~/.local/bin && mv winjump ~/.local/bin/
+            winjump install && winjump start
+            ```
+
+            ### SHA256
+            ```
+            ${{ steps.sha.outputs.SHA256 }}
+            ```
+          draft: true
+          prerelease: false

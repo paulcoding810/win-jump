@@ -20,7 +20,8 @@ OPT=-O2
 endif
 
 ARCH_FLAGS=$(foreach a,$(ARCHS),-arch $(a))
-CFLAGS=$(WARN) $(OPT) $(ARCH_FLAGS) -MMD -MP
+VERSION_FLAG=$(if $(VERSION),-DWINJUMP_VERSION='"$(VERSION)"')
+CFLAGS=$(WARN) $(OPT) $(ARCH_FLAGS) $(VERSION_FLAG) -MMD -MP
 OBJCFLAGS=$(CFLAGS) -fobjc-arc
 LDFLAGS=$(OPT) $(ARCH_FLAGS)
 FRAMEWORKS=-framework ApplicationServices -framework Carbon -framework Cocoa -framework Foundation

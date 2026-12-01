@@ -15,11 +15,6 @@ Hotkeys are registered with the system (`RegisterEventHotKey`), so they work wit
 
 `winjump install` records the path of the binary you run it with. Install a copy rather than a symlink to `bin/winjump`, or every rebuild will replace the daemon's binary and silently revoke its Accessibility permission. Make sure `~/.local/bin` is on your `PATH`.
 
-<!-- Or via Homebrew (after tap setup):
-```bash
-brew install yourusername/winjump/winjump
-``` -->
-
 ## Usage
 
 - `ctrl+option+key` - switch to the app bound to `key`
