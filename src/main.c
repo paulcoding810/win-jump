@@ -249,12 +249,34 @@ static void xml_escape(const char *in, char *out, size_t len) {
   out[o] = '\0';
 }
 
+// Homebrew installs into a versioned Cellar directory that 'brew upgrade'
+// deletes; returns the stable <prefix>/opt/winjump path instead.
+static bool homebrew_stable_path(const char *exe, char *out, size_t len) {
+  const char *cellar = strstr(exe, "/Cellar/winjump/");
+  if (!cellar)
+    return false;
+  const char *bin = strstr(cellar, "/bin/");
+  if (!bin)
+    return false;
+  snprintf(out, len, "%.*s/opt/winjump%s", (int)(cellar - exe), exe, bin);
+  return access(out, X_OK) == 0;
+}
+
+static bool installed_by_homebrew(void) {
+  char exe[PATH_MAX];
+  return get_executable_path(exe, sizeof(exe)) &&
+         strstr(exe, "/Cellar/winjump/") != NULL;
+}
+
 static int cmd_install(void) {
   char exe[PATH_MAX];
   if (!get_executable_path(exe, sizeof(exe))) {
     fprintf(stderr, "Can't determine this binary's path\n");
     return 1;
   }
+  char stable[PATH_MAX];
+  if (homebrew_stable_path(exe, stable, sizeof(stable)))
+    strcpy(exe, stable);
   if (!ensure_data_dir()) {
     fprintf(stderr, "Can't create %s\n", get_data_dir());
     return 1;
@@ -342,9 +364,12 @@ static int cmd_trust(void) {
          dir);
   printf("  3. Toggle it ON\n\n");
   printf("Then run: winjump stop && winjump start\n\n");
-  printf("Note: unless builds are signed with a stable certificate (see "
-         "README), repeat this after every update of %s.\n",
-         prog);
+  if (installed_by_homebrew())
+    printf("Note: repeat this after every 'brew upgrade winjump'.\n");
+  else
+    printf("Note: unless builds are signed with a stable certificate (see "
+           "README), repeat this after every update of %s.\n",
+           prog);
   system("open "
          "'x-apple.systempreferences:com.apple.preference.security?Privacy_"
          "Accessibility'");

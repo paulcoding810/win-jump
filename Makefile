@@ -20,6 +20,7 @@ OPT=-O2
 endif
 
 ARCH_FLAGS=$(foreach a,$(ARCHS),-arch $(a))
+VERSION?=$(shell [ -f CHANGELOG.md ] && scripts/changelog.sh version 2>/dev/null)
 VERSION_FLAG=$(if $(VERSION),-DWINJUMP_VERSION='"$(VERSION)"')
 CFLAGS=$(WARN) $(OPT) $(ARCH_FLAGS) $(VERSION_FLAG) -MMD -MP
 OBJCFLAGS=$(CFLAGS) -fobjc-arc
@@ -89,5 +90,7 @@ format:
 	clang-format -i src/* tests/*
 
 .PHONY: all debug compdb test universal clean install format
+
+$(OBJ_DIR)/main.o: $(wildcard CHANGELOG.md)
 
 -include $(OBJS:.o=.d)
