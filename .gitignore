@@ -3,3 +3,4 @@ bin/
 obj/
 .claude/
 qa/
+compile_commands.json

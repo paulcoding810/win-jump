@@ -14,10 +14,18 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Build
-        run: make
+        run: make WERROR=1
+
+      - name: Test
+        run: make WERROR=1 test
 
       - name: Verify binary
         run: |
           ls -la bin/winjump
           file bin/winjump
           bin/winjump version
+
+      - name: Universal build
+        run: |
+          make universal WERROR=1
+          lipo -info bin/winjump
