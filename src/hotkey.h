@@ -12,11 +12,13 @@ typedef struct {
   void *userdata;
   CFRunLoopSourceRef source;
   CFMachPortRef tap;
+  const unsigned *modifiers;
 } HotkeyListener;
 
-bool hotkey_init(HotkeyListener *listener, HotkeyCallback cb, void *userdata);
+bool hotkey_init(HotkeyListener *listener, HotkeyCallback cb,
+                 const unsigned *modifiers, void *userdata);
 bool hotkey_start(HotkeyListener *listener);
 void hotkey_stop(HotkeyListener *listener);
-void hotkey_set_interactive(bool interactive);
+bool hotkey_can_create_tap(void);
 
 #endif

@@ -5,10 +5,12 @@
 #include "util.h"
 #include <CoreFoundation/CoreFoundation.h>
 #include <errno.h>
+#include <limits.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #ifndef WINJUMP_VERSION
@@ -71,13 +73,20 @@ static void daemon_timer(CFRunLoopTimerRef timer, void *info) {
   if (g_reload) {
     g_reload = 0;
     config_load(get_config_path(), g_config_ptr);
-    switcher_reload_config(g_switcher);
+    log_set_verbose(g_config_ptr->debug);
     log_message("Config reloaded");
   }
 
   if (g_ipc.listen_fd >= 0 && g_config_ptr) {
     ipc_server_handle(&g_ipc, g_config_ptr);
   }
+}
+
+static const char *argc0_path(void) {
+  static char path[PATH_MAX];
+  if (!path[0] && !get_executable_path(path, sizeof(path)))
+    strcpy(path, "winjump");
+  return path;
 }
 
 static void daemon_run(void) {
@@ -98,11 +107,14 @@ static void daemon_run(void) {
 
   Config config;
   config_load(get_config_path(), &config);
+  log_set_verbose(config.debug);
   g_config_ptr = &config;
 
   HotkeyListener listener;
-  if (!hotkey_init(&listener, hotkey_callback, &config)) {
-    log_message("Failed to init hotkey listener");
+  if (!hotkey_init(&listener, hotkey_callback, &config.modifiers, &config)) {
+    log_message("Failed to init hotkey listener. Grant Accessibility to %s "
+                "('winjump trust').",
+                argc0_path());
     exit(1);
   }
 
@@ -140,216 +152,501 @@ static void daemon_run(void) {
   g_config_ptr = NULL;
 }
 
-static void cmd_start(void) {
-  char cmd[512];
-  snprintf(cmd, sizeof(cmd),
-           "launchctl bootstrap gui/$(id -u) "
-           "~/Library/LaunchAgents/com.user.winjump.plist 2>/dev/null || "
-           "launchctl load ~/Library/LaunchAgents/com.user.winjump.plist");
-  system(cmd);
-  printf("Daemon started\n");
+#define LABEL "com.user.winjump"
+
+static void plist_path(char *out, size_t len) {
+  const char *home = getenv("HOME");
+  snprintf(out, len, "%s/Library/LaunchAgents/" LABEL ".plist",
+           home ? home : "");
 }
 
-static void cmd_stop(void) {
-  char cmd[512];
-  snprintf(cmd, sizeof(cmd),
-           "launchctl bootout gui/$(id -u)/com.user.winjump 2>/dev/null || "
-           "launchctl unload ~/Library/LaunchAgents/com.user.winjump.plist");
-  system(cmd);
-  printf("Daemon stopped\n");
+static int run_quiet(const char *cmd) {
+  char full[1024];
+  snprintf(full, sizeof(full), "%s >/dev/null 2>&1", cmd);
+  int rc = system(full);
+  return (rc == -1 || !WIFEXITED(rc)) ? -1 : WEXITSTATUS(rc);
 }
 
-static void cmd_reload(void) {
-  char cmd[512];
-  snprintf(cmd, sizeof(cmd),
-           "launchctl kickstart -k gui/$(id -u)/com.user.winjump");
-  system(cmd);
-  printf("Daemon reloaded\n");
+static bool service_loaded(void) {
+  return run_quiet("launchctl print gui/$(id -u)/" LABEL) == 0;
 }
 
-static void cmd_status(void) {
-  IPCClient client;
-  if (ipc_client_connect(&client, get_socket_path())) {
-    ipc_client_send(&client, "status\n");
-    char buf[8192];
-    if (ipc_client_recv(&client, buf, sizeof(buf))) {
-      printf("%s", buf);
+static bool plist_program(char *out, size_t len) {
+  char path[PATH_MAX];
+  plist_path(path, sizeof(path));
+  CFURLRef url = CFURLCreateFromFileSystemRepresentation(
+      NULL, (const UInt8 *)path, (CFIndex)strlen(path), false);
+  CFReadStreamRef stream = url ? CFReadStreamCreateWithFile(NULL, url) : NULL;
+  bool ok = false;
+  if (stream && CFReadStreamOpen(stream)) {
+    CFPropertyListRef plist = CFPropertyListCreateWithStream(
+        NULL, stream, 0, kCFPropertyListImmutable, NULL, NULL);
+    if (plist && CFGetTypeID(plist) == CFDictionaryGetTypeID()) {
+      CFArrayRef args = CFDictionaryGetValue(plist, CFSTR("ProgramArguments"));
+      if (args && CFGetTypeID(args) == CFArrayGetTypeID() &&
+          CFArrayGetCount(args) > 0) {
+        CFStringRef prog = CFArrayGetValueAtIndex(args, 0);
+        ok = CFGetTypeID(prog) == CFStringGetTypeID() &&
+             CFStringGetFileSystemRepresentation(prog, out, (CFIndex)len);
+      }
     }
-    ipc_client_close(&client);
-  } else {
-    printf("○ WinJump not running\n");
+    if (plist)
+      CFRelease(plist);
+    CFReadStreamClose(stream);
   }
+  if (stream)
+    CFRelease(stream);
+  if (url)
+    CFRelease(url);
+  return ok;
 }
 
-static void cmd_install(void) {
-  const char *home = getenv("HOME");
-  if (!home) {
-    fprintf(stderr, "HOME not set\n");
+static bool daemon_reachable(void) {
+  IPCClient client;
+  if (!ipc_client_connect(&client, get_socket_path()))
+    return false;
+  ipc_client_close(&client);
+  return true;
+}
+
+static void print_recent_errors(void) {
+  FILE *f = fopen(get_log_path(), "r");
+  if (!f)
     return;
+  fseek(f, 0, SEEK_END);
+  long size = ftell(f);
+  fseek(f, size > 16384 ? size - 16384 : 0, SEEK_SET);
+
+  char lines[3][512] = {{0}};
+  int found = 0;
+  char line[512];
+  while (fgets(line, sizeof(line), f)) {
+    if (strstr(line, "Failed") || strstr(line, "permission") ||
+        strstr(line, "revoked") || strstr(line, "not found")) {
+      strncpy(lines[found % 3], line, sizeof(lines[0]) - 1);
+      found++;
+    }
   }
-
-  char plist_path[512];
-  snprintf(plist_path, sizeof(plist_path),
-           "%s/Library/LaunchAgents/com.user.winjump.plist", home);
-
-  FILE *f = fopen(plist_path, "w");
-  if (!f) {
-    fprintf(stderr, "Cannot write %s\n", plist_path);
-    return;
-  }
-
-  fprintf(f, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-             "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\"\n"
-             "  \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
-             "<plist version=\"1.0\">\n"
-             "<dict>\n"
-             "  <key>Label</key>\n"
-             "  <string>com.user.winjump</string>\n"
-             "  <key>ProgramArguments</key>\n"
-             "  <array>\n"
-             "    <string>/usr/local/bin/winjump</string>\n"
-             "    <string>daemon</string>\n"
-             "  </array>\n"
-             "  <key>RunAtLoad</key>\n"
-             "  <true/>\n"
-             "  <key>KeepAlive</key>\n"
-             "  <true/>\n"
-             "  <key>ThrottleInterval</key>\n"
-             "  <integer>10</integer>\n"
-             "  <key>StandardOutPath</key>\n"
-             "  <string>/tmp/winjump.log</string>\n"
-             "  <key>StandardErrorPath</key>\n"
-             "  <string>/tmp/winjump.err</string>\n"
-             "</dict>\n"
-             "</plist>\n");
   fclose(f);
-  printf("Installed to %s\n", plist_path);
+  if (!found)
+    return;
+  printf("\n  Recent errors (%s):\n", get_log_path());
+  int n = found < 3 ? found : 3;
+  for (int i = found - n; i < found; i++)
+    printf("    %s", lines[i % 3]);
 }
 
-static void cmd_uninstall(void) {
-  const char *home = getenv("HOME");
-  if (!home) {
-    fprintf(stderr, "HOME not set\n");
-    return;
+// Explains why the daemon isn't reachable. Returns the number of problems.
+static int diagnose(void) {
+  int problems = 0;
+  char path[PATH_MAX];
+  plist_path(path, sizeof(path));
+
+  if (access(path, F_OK) != 0) {
+    printf("  ✗ Not installed: %s is missing. Run 'winjump install'.\n", path);
+    return 1;
   }
 
-  // Stop daemon first
+  char prog[PATH_MAX];
+  if (!plist_program(prog, sizeof(prog))) {
+    printf("  ✗ Can't read the program path from %s. Run 'winjump install'.\n",
+           path);
+    problems++;
+  } else if (access(prog, X_OK) != 0) {
+    printf("  ✗ The launchd agent runs %s, which doesn't exist.\n"
+           "    Run 'winjump install' with the binary you want to use, then "
+           "'winjump start'.\n",
+           prog);
+    problems++;
+  }
+
+  if (!service_loaded()) {
+    printf("  ✗ The launchd agent isn't loaded. Run 'winjump start'.\n");
+    problems++;
+  } else if (!problems) {
+    printf("  ✗ The launchd agent is loaded but the daemon isn't responding.\n"
+           "    It is probably failing at startup; usually this means "
+           "Accessibility\n"
+           "    isn't granted to the daemon's binary. Run 'winjump trust'.\n");
+    problems++;
+  }
+
+  print_recent_errors();
+  return problems;
+}
+
+static bool wait_for_daemon(double seconds) {
+  for (int i = 0; i < (int)(seconds * 10); i++) {
+    if (daemon_reachable())
+      return true;
+    usleep(100000);
+  }
+  return false;
+}
+
+static int cmd_start(void) {
+  char path[PATH_MAX];
+  plist_path(path, sizeof(path));
+  if (access(path, F_OK) != 0) {
+    fprintf(stderr, "Not installed: %s is missing. Run 'winjump install'.\n",
+            path);
+    return 1;
+  }
+
+  if (!service_loaded()) {
+    char cmd[PATH_MAX + 64];
+    snprintf(cmd, sizeof(cmd), "launchctl bootstrap gui/$(id -u) '%s'", path);
+    int rc = system(cmd);
+    if (rc != 0 && !service_loaded()) {
+      fprintf(stderr, "launchctl bootstrap failed.\n");
+      diagnose();
+      return 1;
+    }
+  }
+
+  if (!wait_for_daemon(3.0)) {
+    printf("○ The daemon was started but isn't responding.\n");
+    diagnose();
+    return 1;
+  }
+  printf("● Daemon running\n");
+  return 0;
+}
+
+static int cmd_stop(void) {
+  if (!service_loaded()) {
+    printf("Daemon isn't loaded\n");
+    return 0;
+  }
+  int rc = system("launchctl bootout gui/$(id -u)/" LABEL);
+  if (rc != 0 && service_loaded()) {
+    fprintf(stderr, "launchctl bootout failed\n");
+    return 1;
+  }
+  printf("Daemon stopped\n");
+  return 0;
+}
+
+static int send_command(const char *command) {
+  IPCClient client;
+  if (!ipc_client_connect(&client, get_socket_path()))
+    return -1;
+  ipc_client_send(&client, command);
+  char buf[16384];
+  bool ok = ipc_client_recv(&client, buf, sizeof(buf));
+  ipc_client_close(&client);
+  if (!ok)
+    return -1;
+  printf("%s", buf);
+  return 0;
+}
+
+static int cmd_reload(void) {
+  if (send_command("reload\n") == 0)
+    return 0;
+  printf("○ WinJump not running, nothing to reload.\n");
+  diagnose();
+  return 1;
+}
+
+static int cmd_status(void) {
+  if (send_command("status\n") == 0)
+    return 0;
+  printf("○ WinJump not running\n");
+  diagnose();
+  return 1;
+}
+
+static void xml_escape(const char *in, char *out, size_t len) {
+  size_t o = 0;
+  for (; *in && o + 7 < len; in++) {
+    const char *rep = NULL;
+    if (*in == '&')
+      rep = "&amp;";
+    else if (*in == '<')
+      rep = "&lt;";
+    else if (*in == '>')
+      rep = "&gt;";
+    if (rep) {
+      size_t n = strlen(rep);
+      memcpy(out + o, rep, n);
+      o += n;
+    } else {
+      out[o++] = *in;
+    }
+  }
+  out[o] = '\0';
+}
+
+static int cmd_install(void) {
+  char exe[PATH_MAX];
+  if (!get_executable_path(exe, sizeof(exe))) {
+    fprintf(stderr, "Can't determine this binary's path\n");
+    return 1;
+  }
+  if (!ensure_data_dir()) {
+    fprintf(stderr, "Can't create %s\n", get_data_dir());
+    return 1;
+  }
+
+  char path[PATH_MAX];
+  plist_path(path, sizeof(path));
+  FILE *f = fopen(path, "w");
+  if (!f) {
+    fprintf(stderr, "Cannot write %s: %s\n", path, strerror(errno));
+    return 1;
+  }
+
+  char exe_xml[PATH_MAX * 2], dir_xml[PATH_MAX * 2];
+  xml_escape(exe, exe_xml, sizeof(exe_xml));
+  xml_escape(get_data_dir(), dir_xml, sizeof(dir_xml));
+
+  fprintf(f,
+          "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+          "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\"\n"
+          "  \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+          "<plist version=\"1.0\">\n"
+          "<dict>\n"
+          "  <key>Label</key>\n"
+          "  <string>" LABEL "</string>\n"
+          "  <key>ProgramArguments</key>\n"
+          "  <array>\n"
+          "    <string>%s</string>\n"
+          "    <string>daemon</string>\n"
+          "  </array>\n"
+          "  <key>RunAtLoad</key>\n"
+          "  <true/>\n"
+          "  <key>KeepAlive</key>\n"
+          "  <true/>\n"
+          "  <key>ThrottleInterval</key>\n"
+          "  <integer>10</integer>\n"
+          "  <key>StandardOutPath</key>\n"
+          "  <string>%s/launchd.log</string>\n"
+          "  <key>StandardErrorPath</key>\n"
+          "  <string>%s/launchd.log</string>\n"
+          "</dict>\n"
+          "</plist>\n",
+          exe_xml, dir_xml, dir_xml);
+  fclose(f);
+  printf("Installed %s\n  runs: %s daemon\n", path, exe);
+  if (service_loaded())
+    printf("The agent is already loaded; run 'winjump stop && winjump start' "
+           "to use the new binary.\n");
+  else
+    printf("Next: 'winjump trust' (once per binary), then 'winjump start'.\n");
+  return 0;
+}
+
+static int cmd_uninstall(void) {
   cmd_stop();
 
-  char plist_path[512];
-  snprintf(plist_path, sizeof(plist_path),
-           "%s/Library/LaunchAgents/com.user.winjump.plist", home);
-
-  if (unlink(plist_path) == 0) {
-    printf("Removed %s\n", plist_path);
-  } else {
-    fprintf(stderr, "Failed to remove %s: %s\n", plist_path, strerror(errno));
+  char path[PATH_MAX];
+  plist_path(path, sizeof(path));
+  if (unlink(path) == 0) {
+    printf("Removed %s\n", path);
+    return 0;
   }
+  fprintf(stderr, "Failed to remove %s: %s\n", path, strerror(errno));
+  return 1;
 }
 
-static void cmd_trust(void) {
+static int cmd_trust(void) {
+  char prog[PATH_MAX];
+  if (!plist_program(prog, sizeof(prog)) &&
+      !get_executable_path(prog, sizeof(prog)))
+    strcpy(prog, "winjump");
+
+  char dir[PATH_MAX];
+  strncpy(dir, prog, sizeof(dir) - 1);
+  dir[sizeof(dir) - 1] = '\0';
+  char *slash = strrchr(dir, '/');
+  if (slash)
+    slash[1] = '\0';
+
   printf("Opening System Settings → Privacy & Security → Accessibility\n\n");
   printf("  1. Find 'winjump' in the list and click  −  to remove it\n");
-  printf("  2. Click  +  → press Cmd+Shift+G → type /usr/local/bin/ → select "
-         "winjump\n");
+  printf("  2. Click  +  → press Cmd+Shift+G → type %s → select winjump\n",
+         dir);
   printf("  3. Toggle it ON\n\n");
   printf("Then run: winjump stop && winjump start\n\n");
-  printf("Note: you must repeat this after every binary update (sudo cp).\n");
+  printf("Note: repeat this after every update of %s.\n", prog);
   system("open "
          "'x-apple.systempreferences:com.apple.preference.security?Privacy_"
          "Accessibility'");
+  return 0;
 }
 
-static void cmd_apps(void) { switcher_list_apps(); }
+static int cmd_apps(int argc, char **argv) {
+  bool installed = false;
+  const char *filter = NULL;
+  for (int i = 2; i < argc; i++) {
+    if (!strcmp(argv[i], "--installed") || !strcmp(argv[i], "-i"))
+      installed = true;
+    else if (argv[i][0] == '-') {
+      fprintf(stderr,
+              "Unknown option: %s\nUsage: winjump apps [--installed] "
+              "[name]\n",
+              argv[i]);
+      return 1;
+    } else
+      filter = argv[i];
+  }
+  switcher_list_apps(installed || filter != NULL, filter);
+  return 0;
+}
 
-static void cmd_edit(void) {
+static int cmd_edit(void) {
   const char *editor = getenv("EDITOR");
   if (!editor)
     editor = "vi";
 
-  char cmd[512];
-  snprintf(cmd, sizeof(cmd), "%s %s", editor, get_config_path());
-  system(cmd);
+  char cmd[PATH_MAX + 256];
+  snprintf(cmd, sizeof(cmd), "%s '%s'", editor, get_config_path());
+  int rc = system(cmd);
+  if (rc == 0 && daemon_reachable()) {
+    printf("Reloading config...\n");
+    return send_command("reload\n") == 0 ? 0 : 1;
+  }
+  return rc == 0 ? 0 : 1;
 }
 
-static void cmd_check(void) {
-  bool accessible = check_accessibility_permission();
-  printf("Accessibility: %s\n", accessible ? "OK" : "NOT GRANTED");
-  if (!accessible)
-    request_accessibility_permission();
-  printf("Config: %s\n", get_config_path());
+static int cmd_check(void) {
+  int problems = 0;
 
-  if (access(get_config_path(), F_OK) == 0) {
-    printf("  exists\n");
-    Config config;
-    if (config_load(get_config_path(), &config)) {
-      printf("  %d bindings loaded\n", config.count);
-    }
-  } else {
-    printf("  not found\n");
+  bool accessible = check_accessibility_permission();
+  printf("Accessibility (this terminal): %s\n",
+         accessible ? "OK" : "NOT GRANTED");
+  if (!accessible) {
+    request_accessibility_permission();
+    problems++;
+  } else if (!hotkey_can_create_tap()) {
+    printf("  ✗ Accessibility is granted but a keyboard event tap can't be "
+           "created.\n    Check Privacy & Security → Input Monitoring.\n");
+    problems++;
   }
 
-  printf("Data dir: %s\n", get_data_dir());
+  printf("\nConfig: %s\n", get_config_path());
+  if (access(get_config_path(), F_OK) != 0) {
+    printf("  ✗ not found. Create it with 'winjump edit'.\n");
+    problems++;
+  } else {
+    Config config;
+    config_load(get_config_path(), &config);
+
+    char mods[64];
+    config_format_modifiers(config.modifiers, mods, sizeof(mods));
+    printf("  Trigger: %s + key\n", mods);
+    printf("  Bindings (%d):\n", config.count);
+    for (int i = 0; i < config.count; i++) {
+      Binding *b = &config.bindings[i];
+      char bid[MAX_BUNDLE_ID], app_path[PATH_MAX];
+      switch (switcher_resolve_app(b->bundle_id, bid, sizeof(bid), app_path,
+                                   sizeof(app_path))) {
+      case APP_BY_BUNDLE_ID:
+        printf("    ✓ %c  →  %s  (%s)\n", b->key, b->bundle_id, app_path);
+        break;
+      case APP_BY_NAME:
+        printf("    ✓ %c  →  %s  (app name; bundle ID %s)\n", b->key,
+               b->bundle_id, bid);
+        break;
+      case APP_NOT_FOUND:
+        printf("    ✗ %c  →  %s  (line %d: no installed app with this bundle "
+               "ID or name; try 'winjump apps %s')\n",
+               b->key, b->bundle_id, b->line, b->bundle_id);
+        problems++;
+        break;
+      }
+    }
+    printf("    ✓ %c  →  previous app\n", config.back_key);
+
+    if (config.warning_count > 0) {
+      printf("  Warnings (%d):\n", config.warning_count);
+      for (int i = 0; i < config.warning_count; i++)
+        printf("    ✗ %s\n", config.warnings[i]);
+      problems += config.warning_count;
+    }
+  }
+
+  printf("\nDaemon:\n");
+  if (daemon_reachable()) {
+    printf("  ✓ running\n");
+  } else {
+    problems += diagnose();
+  }
+
+  printf("\nLog: %s\n", get_log_path());
+  printf("\n%s\n", problems ? "Problems found." : "All good.");
+  return problems ? 1 : 0;
 }
 
-static void cmd_version(void) { printf("winjump %s\n", WINJUMP_VERSION); }
+static int cmd_version(void) {
+  printf("winjump %s\n", WINJUMP_VERSION);
+  return 0;
+}
+
+static void print_help(void) {
+  printf("WinJump - jump to apps with a hotkey\n\n");
+  printf("Usage: winjump [command]\n\n");
+  printf("Commands:\n");
+  printf("  daemon       Run the daemon in the foreground (default with no "
+         "args)\n");
+  printf("  install      Install the launchd agent for this binary\n");
+  printf("  start        Start the daemon via launchd\n");
+  printf("  stop         Stop the daemon\n");
+  printf("  reload       Reload ~/.winjumprc without restarting\n");
+  printf("  status       Show bindings, or why the daemon isn't running\n");
+  printf("  uninstall    Stop the daemon and remove the launchd agent\n");
+  printf("  trust        Re-grant Accessibility (after every binary update)\n");
+  printf("  edit         Edit ~/.winjumprc (reloads if the daemon runs)\n");
+  printf("  apps [-i] [name]\n");
+  printf("               List running apps; -i/--installed or a name searches "
+         "installed apps\n");
+  printf("  check        Check permissions, config and daemon\n");
+  printf("  version      Show version\n");
+  printf("  help         Show this help\n\n");
+  printf("Pressing an app's key again cycles its windows; apps that aren't "
+         "running are launched.\n");
+  printf("Log: %s\n", get_log_path());
+}
 
 int main(int argc, char **argv) {
   const char *cmd = (argc < 2) ? "daemon" : argv[1];
 
-  if (strcmp(cmd, "--help") == 0 || strcmp(cmd, "help") == 0) {
-    printf("WinJump - Hotkey to app launcher\n\n");
-    printf("Usage: winjump [command]\n\n");
-    printf("Commands:\n");
-    printf("  (no args)    Run as daemon (default)\n");
-    printf("  start        Start daemon via launchd\n");
-    printf("  stop         Stop daemon\n");
-    printf("  reload       Reload config (SIGHUP)\n");
-    printf("  status       Show daemon status\n");
-    printf("  install      Install launchd plist\n");
-    printf("  uninstall    Remove launchd plist and stop daemon\n");
-    printf("  trust        Re-grant accessibility (run after every update)\n");
-    printf("  edit         Edit ~/.winjumprc\n");
-    printf("  apps         List running apps and their bundle IDs\n");
-    printf("  check        Check permissions and config\n");
-    printf("  version      Show version\n");
-    printf("  help         Show this help\n");
+  if (!strcmp(cmd, "help") || !strcmp(cmd, "--help") || !strcmp(cmd, "-h")) {
+    print_help();
     return 0;
   }
+  if (!strcmp(cmd, "--version") || !strcmp(cmd, "-v"))
+    return cmd_version();
 
-  // Set interactive mode for non-daemon commands
-  if (strcmp(cmd, "daemon") != 0) {
-    hotkey_set_interactive(true);
-  }
-
-  if (strcmp(cmd, "daemon") == 0) {
+  if (!strcmp(cmd, "daemon")) {
+    log_set_echo(isatty(STDERR_FILENO));
     daemon_run();
-  } else if (strcmp(cmd, "start") == 0) {
-    cmd_start();
-  } else if (strcmp(cmd, "stop") == 0) {
-    cmd_stop();
-  } else if (strcmp(cmd, "reload") == 0) {
-    cmd_reload();
-  } else if (strcmp(cmd, "status") == 0) {
-    cmd_status();
-  } else if (strcmp(cmd, "install") == 0) {
-    cmd_install();
-  } else if (strcmp(cmd, "uninstall") == 0) {
-    cmd_uninstall();
-  } else if (strcmp(cmd, "trust") == 0) {
-    cmd_trust();
-  } else if (strcmp(cmd, "edit") == 0) {
-    cmd_edit();
-  } else if (strcmp(cmd, "apps") == 0) {
-    cmd_apps();
-  } else if (strcmp(cmd, "check") == 0) {
-    cmd_check();
-  } else if (strcmp(cmd, "version") == 0) {
-    cmd_version();
-  } else {
-    printf("Unknown command: %s\n", cmd);
-    return 1;
+    return 0;
   }
+  if (!strcmp(cmd, "start"))
+    return cmd_start();
+  if (!strcmp(cmd, "stop"))
+    return cmd_stop();
+  if (!strcmp(cmd, "reload"))
+    return cmd_reload();
+  if (!strcmp(cmd, "status"))
+    return cmd_status();
+  if (!strcmp(cmd, "install"))
+    return cmd_install();
+  if (!strcmp(cmd, "uninstall"))
+    return cmd_uninstall();
+  if (!strcmp(cmd, "trust"))
+    return cmd_trust();
+  if (!strcmp(cmd, "edit"))
+    return cmd_edit();
+  if (!strcmp(cmd, "apps"))
+    return cmd_apps(argc, argv);
+  if (!strcmp(cmd, "check"))
+    return cmd_check();
+  if (!strcmp(cmd, "version"))
+    return cmd_version();
 
-  return 0;
+  fprintf(stderr, "Unknown command: %s (see 'winjump help')\n", cmd);
+  return 1;
 }

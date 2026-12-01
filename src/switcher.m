@@ -8,8 +8,35 @@
 
 #define MAX_HISTORY 50
 
+static NSURL *url_for_bundle_id(NSString *bid) {
+  return
+      [[NSWorkspace sharedWorkspace] URLForApplicationWithBundleIdentifier:bid];
+}
+
+static NSArray<NSURL *> *installed_app_urls(void) {
+  NSMutableArray<NSURL *> *result = [NSMutableArray array];
+  NSFileManager *fm = [NSFileManager defaultManager];
+  NSArray<NSString *> *dirs = @[
+    @"/Applications", @"/Applications/Utilities", @"/System/Applications",
+    @"/System/Applications/Utilities",
+    [NSHomeDirectory() stringByAppendingPathComponent:@"Applications"]
+  ];
+  for (NSString *dir in dirs) {
+    for (NSString *name in [fm contentsOfDirectoryAtPath:dir error:nil]) {
+      if ([name.pathExtension isEqualToString:@"app"])
+        [result
+            addObject:[NSURL fileURLWithPath:
+                                 [dir stringByAppendingPathComponent:name]]];
+    }
+  }
+  return result;
+}
+
+static NSString *app_display_name(NSURL *url) {
+  return url.lastPathComponent.stringByDeletingPathExtension;
+}
+
 @interface SwitcherImpl : NSObject {
-  Config _config;
   char _history[MAX_HISTORY][MAX_BUNDLE_ID];
   int _history_count;
   BOOL _self_initiated;
@@ -17,10 +44,8 @@
   char _cycle_bundle_id[MAX_BUNDLE_ID];
   int _cycle_index; // index of the window to raise on next cycle press
 }
-- (void)setConfig:(Config *)config;
 - (bool)activateApp:(const char *)bundle_id;
 - (bool)activatePrevious;
-- (void)reloadConfig;
 @end
 
 @implementation SwitcherImpl
@@ -32,7 +57,6 @@
     _self_initiated = NO;
     _cycle_bundle_id[0] = '\0';
     _cycle_index = 1;
-    config_default(&_config);
 
     [[NSWorkspace sharedWorkspace].notificationCenter
         addObserver:self
@@ -90,11 +114,6 @@
   _history_count++;
 }
 
-- (void)setConfig:(Config *)config {
-  if (config)
-    memcpy(&_config, config, sizeof(Config));
-}
-
 // Raises windows[index] and switches to its Space (handles fullscreen).
 // Wraps index into [1, count-1]. Returns index used, or -1 if only one window.
 - (int)raiseWindowAtIndex:(int)index forApp:(NSRunningApplication *)app {
@@ -149,19 +168,14 @@
       return [app activateWithOptions:NSApplicationActivateAllWindows];
     }
 
-    CFArrayRef urls = LSCopyApplicationURLsForBundleIdentifier(
-        (__bridge CFStringRef)bid, NULL);
-    NSURL *appURL = nil;
-
-    if (urls && CFArrayGetCount(urls) > 0) {
-      appURL = (__bridge NSURL *)CFArrayGetValueAtIndex(urls, 0);
-    }
-
-    if (urls)
-      CFRelease(urls);
-
+    NSURL *appURL = url_for_bundle_id(bid);
     if (!appURL) {
-      log_message("App not found for bundle ID: %s", bundle_id);
+      char resolved[MAX_BUNDLE_ID];
+      if (switcher_resolve_app(bundle_id, resolved, sizeof(resolved), NULL,
+                               0) == APP_BY_NAME &&
+          strcmp(resolved, bundle_id) != 0)
+        return [self activateApp:resolved];
+      log_message("App not found: %s", bundle_id);
       return NO;
     }
 
@@ -178,8 +192,8 @@
       return YES;
     }
 
-    log_message("Failed to launch app: %s",
-                error.localizedDescription.UTF8String);
+    NSString *reason = error ? error.localizedDescription : @"unknown error";
+    log_message("Failed to launch %s: %s", bundle_id, reason.UTF8String);
     return NO;
   }
 }
@@ -192,10 +206,6 @@
   const char *prev = _history[_history_count - 1]; // activate new last
 
   return [self activateApp:prev];
-}
-
-- (void)reloadConfig {
-  config_load(get_config_path(), &_config);
 }
 
 @end
@@ -225,21 +235,69 @@ bool switcher_activate_previous(Switcher *sw) {
   return [sw->impl activatePrevious];
 }
 
-void switcher_reload_config(Switcher *sw) { [sw->impl reloadConfig]; }
-
-void switcher_list_apps(void) {
+void switcher_list_apps(bool installed, const char *filter) {
   @autoreleasepool {
-    NSArray<NSRunningApplication *> *apps =
-        [[NSWorkspace sharedWorkspace].runningApplications
-            sortedArrayUsingDescriptors:@[
-              [NSSortDescriptor sortDescriptorWithKey:@"localizedName"
-                                            ascending:YES]
-            ]];
-    for (NSRunningApplication *app in apps) {
-      NSString *name = app.localizedName;
-      NSString *bid = app.bundleIdentifier;
-      if (name && bid)
-        printf("%-40s %s\n", name.UTF8String, bid.UTF8String);
+    NSString *needle = filter ? [NSString stringWithUTF8String:filter] : nil;
+    NSMutableDictionary<NSString *, NSString *> *rows =
+        [NSMutableDictionary dictionary];
+
+    if (installed) {
+      for (NSURL *url in installed_app_urls()) {
+        NSString *bid = [NSBundle bundleWithURL:url].bundleIdentifier;
+        if (bid)
+          rows[bid] = app_display_name(url);
+      }
+    } else {
+      for (NSRunningApplication *app in [NSWorkspace sharedWorkspace]
+               .runningApplications) {
+        if (app.localizedName && app.bundleIdentifier)
+          rows[app.bundleIdentifier] = app.localizedName;
+      }
     }
+
+    NSArray<NSString *> *bids = [rows keysSortedByValueUsingSelector:@selector
+                                      (localizedCaseInsensitiveCompare:)];
+    for (NSString *bid in bids) {
+      NSString *name = rows[bid];
+      if (needle &&
+          [name rangeOfString:needle options:NSCaseInsensitiveSearch]
+                  .location == NSNotFound &&
+          [bid rangeOfString:needle options:NSCaseInsensitiveSearch].location ==
+              NSNotFound)
+        continue;
+      printf("%-40s %s\n", name.UTF8String, bid.UTF8String);
+    }
+  }
+}
+
+AppResolution switcher_resolve_app(const char *name_or_id, char *bundle_id_out,
+                                   size_t bundle_id_len, char *path_out,
+                                   size_t path_len) {
+  @autoreleasepool {
+    NSString *query = [NSString stringWithUTF8String:name_or_id];
+    NSURL *url = url_for_bundle_id(query);
+    AppResolution kind = APP_BY_BUNDLE_ID;
+
+    if (!url) {
+      kind = APP_BY_NAME;
+      for (NSURL *candidate in installed_app_urls()) {
+        if ([app_display_name(candidate) caseInsensitiveCompare:query] ==
+            NSOrderedSame) {
+          url = candidate;
+          break;
+        }
+      }
+    }
+    if (!url)
+      return APP_NOT_FOUND;
+
+    NSString *bid = [NSBundle bundleWithURL:url].bundleIdentifier;
+    if (!bid)
+      return APP_NOT_FOUND;
+    if (bundle_id_out)
+      strlcpy(bundle_id_out, bid.UTF8String, bundle_id_len);
+    if (path_out)
+      strlcpy(path_out, url.path.UTF8String, path_len);
+    return kind;
   }
 }

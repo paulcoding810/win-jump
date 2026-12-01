@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <sys/un.h>
 #include <unistd.h>
 
@@ -64,6 +65,11 @@ bool ipc_server_handle(IPCServer *server, Config *config) {
     return false;
   }
 
+  fcntl(client_fd, F_SETFL, 0);
+  struct timeval timeout = {.tv_sec = 1, .tv_usec = 0};
+  setsockopt(client_fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+  setsockopt(client_fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+
   uid_t peer_uid;
   gid_t peer_gid;
   if (getpeereid(client_fd, &peer_uid, &peer_gid) != 0) {
@@ -87,7 +93,7 @@ bool ipc_server_handle(IPCServer *server, Config *config) {
 
   buf[n] = '\0';
 
-  char response[8192] = {0};
+  char response[16384] = {0};
   char *p = response;
   size_t left = sizeof(response);
 
@@ -95,15 +101,20 @@ bool ipc_server_handle(IPCServer *server, Config *config) {
   do {                                                                         \
     int _n = snprintf(p, left, __VA_ARGS__);                                   \
     if (_n > 0) {                                                              \
-      p += _n;                                                                 \
-      left -= (size_t)_n;                                                      \
+      size_t _used = (size_t)_n < left ? (size_t)_n : left - 1;                \
+      p += _used;                                                              \
+      left -= _used;                                                           \
     }                                                                          \
   } while (0)
 
   if (strncmp(buf, "status", 6) == 0) {
     APPEND("● WinJump running\n\n");
-    APPEND("  Trigger   Ctrl + Option + key\n");
+    char mods[64];
+    config_format_modifiers(config->modifiers, mods, sizeof(mods));
+    APPEND("  Trigger   %s + key\n", mods);
     APPEND("  Config    %s\n", get_config_path());
+    APPEND("  Log       %s%s\n", get_log_path(),
+           config->debug ? " (debug)" : "");
     APPEND("\n");
     if (config->count == 0) {
       APPEND("  No bindings configured.\n");
@@ -115,9 +126,19 @@ bool ipc_server_handle(IPCServer *server, Config *config) {
       }
     }
     APPEND("    %c  →  previous app\n", config->back_key);
+    if (config->warning_count > 0) {
+      APPEND("\n  Config warnings (%d) — run 'winjump check' for details\n",
+             config->warning_count);
+      for (int i = 0; i < config->warning_count; i++)
+        APPEND("    %s\n", config->warnings[i]);
+    }
   } else if (strncmp(buf, "reload", 6) == 0) {
     config_load(get_config_path(), config);
-    APPEND("Config reloaded.\n");
+    log_set_verbose(config->debug);
+    APPEND("Config reloaded: %d bindings, %d warnings.\n", config->count,
+           config->warning_count);
+    for (int i = 0; i < config->warning_count; i++)
+      APPEND("  %s\n", config->warnings[i]);
   } else {
     APPEND("Unknown command.\n");
   }
@@ -164,9 +185,11 @@ bool ipc_client_send(IPCClient *client, const char *msg) {
 bool ipc_client_recv(IPCClient *client, char *buf, size_t buflen) {
   if (client->fd < 0)
     return false;
-  ssize_t n = read(client->fd, buf, buflen - 1);
-  if (n <= 0)
-    return false;
-  buf[n] = '\0';
-  return true;
+  size_t total = 0;
+  ssize_t n;
+  while (total < buflen - 1 &&
+         (n = read(client->fd, buf + total, buflen - 1 - total)) > 0)
+    total += (size_t)n;
+  buf[total] = '\0';
+  return total > 0;
 }
