@@ -1,6 +1,6 @@
 CC=clang
-CFLAGS=-Wall -Wextra -O2
-OBJCFLAGS=-Wall -Wextra -O2 -fobjc-arc
+CFLAGS=-Wall -Wextra -O2 -MMD -MP
+OBJCFLAGS=-Wall -Wextra -O2 -fobjc-arc -MMD -MP
 FRAMEWORKS=-framework ApplicationServices -framework Cocoa -framework Security -framework Foundation
 BIN_DIR=bin
 OBJ_DIR=obj
@@ -9,7 +9,7 @@ SRCS=src/main.c src/config.c src/hotkey.c src/ipc.c src/util.c
 OBJC_SRCS=src/switcher.m
 OBJS=$(patsubst src/%.c,$(OBJ_DIR)/%.o,$(SRCS)) $(patsubst src/%.m,$(OBJ_DIR)/%.o,$(OBJC_SRCS))
 
-all: clean $(TARGET) install
+all: $(TARGET)
 
 $(BIN_DIR):
 	mkdir -p $(BIN_DIR)
@@ -23,7 +23,7 @@ $(OBJ_DIR)/%.o: src/%.c | $(OBJ_DIR)
 $(OBJ_DIR)/%.o: src/%.m | $(OBJ_DIR)
 	$(CC) $(OBJCFLAGS) -c $< -o $@
 
-$(TARGET): $(BIN_DIR) $(OBJS)
+$(TARGET): $(OBJS) | $(BIN_DIR)
 	$(CC) $(OBJS) $(FRAMEWORKS) -o $(TARGET)
 
 clean:
@@ -35,4 +35,9 @@ install: $(TARGET)
 	@echo "Binary updated. Run 'winjump trust' to re-grant accessibility."
 	@echo ""
 
-.PHONY: all clean install
+format:
+	clang-format -i src/* 
+
+.PHONY: all clean install format
+
+-include $(OBJS:.o=.d)
