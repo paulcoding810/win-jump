@@ -5,13 +5,13 @@ Hotkey-driven app and window switcher for macOS.
 ## Install
 
 ```bash
-make && sudo cp bin/winjump /usr/local/bin/
+make install      # copies bin/winjump to ~/.local/bin (override with PREFIX=...)
 winjump install   # writes a launchd agent that runs this binary
 winjump trust     # grant Accessibility (repeat after every binary update)
 winjump start
 ```
 
-`winjump install` records the path of the binary you run it with, so install from wherever you keep the binary.
+`winjump install` records the path of the binary you run it with. Install a copy rather than a symlink to `bin/winjump`, or every rebuild will replace the daemon's binary and silently revoke its Accessibility permission. Make sure `~/.local/bin` is on your `PATH`.
 
 <!-- Or via Homebrew (after tap setup):
 ```bash
@@ -79,7 +79,7 @@ winjump apps chrome       # search installed apps by name or bundle ID
 
 ```bash
 make                # build bin/winjump
-make install        # build and sudo cp to /usr/local/bin
+make install        # build and copy to ~/.local/bin (PREFIX=/usr/local to change)
 ```
 
 ## License

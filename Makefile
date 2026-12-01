@@ -5,6 +5,7 @@ FRAMEWORKS=-framework ApplicationServices -framework Cocoa -framework Security -
 BIN_DIR=bin
 OBJ_DIR=obj
 TARGET=$(BIN_DIR)/winjump
+PREFIX?=$(HOME)/.local
 SRCS=src/main.c src/config.c src/hotkey.c src/ipc.c src/util.c
 OBJC_SRCS=src/switcher.m
 OBJS=$(patsubst src/%.c,$(OBJ_DIR)/%.o,$(SRCS)) $(patsubst src/%.m,$(OBJ_DIR)/%.o,$(OBJC_SRCS))
@@ -30,7 +31,9 @@ clean:
 	rm -rf $(OBJ_DIR) $(BIN_DIR)
 
 install: $(TARGET)
-	sudo cp $(TARGET) /usr/local/bin/
+	mkdir -p $(PREFIX)/bin
+	rm -f $(PREFIX)/bin/winjump
+	install -m 755 $(TARGET) $(PREFIX)/bin/winjump
 	@echo ""
 	@echo "Binary updated. Run 'winjump trust' to re-grant accessibility."
 	@echo ""
