@@ -4,6 +4,17 @@ Hotkey-driven app and window switcher for macOS.
 
 ## Install
 
+With Homebrew:
+
+```bash
+brew install paulcoding810/tap/winjump
+winjump install && winjump start
+```
+
+After `brew upgrade winjump`, run `winjump stop && winjump start`.
+
+From source:
+
 ```bash
 make install      # copies bin/winjump to ~/.local/bin (override with PREFIX=...)
 winjump install   # writes a launchd agent that runs this binary
