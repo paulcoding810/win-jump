@@ -94,36 +94,6 @@ static void append_json_string(Buf *b, const char *s) {
   append(b, "\"");
 }
 
-static void status_text(Buf *out, const IPCContext *ctx) {
-  const Config *config = ctx->config;
-  char mods[64];
-  config_format_modifiers(config->modifiers, mods, sizeof(mods));
-  append(out, "● WinJump running (pid %d)\n\n", getpid());
-  append(out, "  Trigger   %s + key\n", mods);
-  append(out, "  Config    %s\n", get_config_path());
-  append(out, "  Log       %s%s\n\n", get_log_path(),
-         config->debug ? " (debug)" : "");
-  if (config->count == 0)
-    append(out, "  No bindings configured.\n");
-  else
-    append(out, "  Bindings (%d)\n", config->count);
-  for (int i = 0; i < config->count; i++)
-    append(out, "    %c  →  %s\n", config->bindings[i].key,
-           config->bindings[i].bundle_id);
-  append(out, "    %c  →  previous app\n", config->back_key);
-  if (ctx->hotkey_failures[0])
-    append(out,
-           "\n  Couldn't register: %s (another app may own the chord, or "
-           "the key isn't on this keyboard layout)\n",
-           ctx->hotkey_failures);
-  if (config->warning_count > 0) {
-    append(out, "\n  Config warnings (%d) — run 'winjump check' for details\n",
-           config->warning_count);
-    for (int i = 0; i < config->warning_count; i++)
-      append(out, "    %s\n", config->warnings[i]);
-  }
-}
-
 static void status_json(Buf *out, const IPCContext *ctx) {
   const Config *config = ctx->config;
   char mods[64];
@@ -157,7 +127,6 @@ static void status_json(Buf *out, const IPCContext *ctx) {
 }
 
 bool ipc_server_handle(IPCServer *server, const IPCContext *ctx) {
-  Config *config = ctx->config;
   struct sockaddr_un client_addr;
   socklen_t client_len = sizeof(client_addr);
 
@@ -200,16 +169,8 @@ bool ipc_server_handle(IPCServer *server, const IPCContext *ctx) {
 
   if (strncmp(buf, "status --json", 13) == 0) {
     status_json(&out, ctx);
-  } else if (strncmp(buf, "status", 6) == 0) {
-    status_text(&out, ctx);
-  } else if (strncmp(buf, "reload", 6) == 0) {
-    ctx->reload();
-    append(&out, "Config reloaded: %d bindings, %d warnings.\n", config->count,
-           config->warning_count);
-    for (int i = 0; i < config->warning_count; i++)
-      append(&out, "  %s\n", config->warnings[i]);
-    if (ctx->hotkey_failures[0])
-      append(&out, "  Couldn't register: %s\n", ctx->hotkey_failures);
+  } else if (strncmp(buf, "info", 4) == 0) {
+    append(&out, "pid %d\nfailures %s\n", getpid(), ctx->hotkey_failures);
   } else {
     append(&out, "Unknown command.\n");
   }

@@ -109,7 +109,7 @@ static void serve_ipc(void) {
     return;
   }
   static IPCContext ctx;
-  ctx = (IPCContext){&g_config, reload, g_hotkey_failures};
+  ctx = (IPCContext){&g_config, g_hotkey_failures};
   g_ipc_source = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ,
                                         (uintptr_t)g_ipc.listen_fd, 0,
                                         dispatch_get_main_queue());

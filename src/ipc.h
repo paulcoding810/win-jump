@@ -18,7 +18,6 @@ bool ipc_server_init(IPCServer *server, const char *path);
 void ipc_server_stop(IPCServer *server);
 typedef struct {
   Config *config;
-  void (*reload)(void);
   const char *hotkey_failures; // keys that couldn't be registered
 } IPCContext;
 
