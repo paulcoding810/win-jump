@@ -4,27 +4,17 @@ Hotkey-driven app and window switcher for macOS.
 
 ## Install
 
-With Homebrew:
-
 ```bash
 brew install paulcoding810/tap/winjump
-winjump install && winjump start
+winjump start     # starts now and at login
+winjump trust     # optional: Accessibility, needed only for window cycling
 ```
 
-After `brew upgrade winjump`, run `winjump stop && winjump start`.
-
-From source:
-
-```bash
-make install      # copies bin/winjump to ~/.local/bin (override with PREFIX=...)
-winjump install   # writes a launchd agent that runs this binary
-winjump start
-winjump trust     # optional: grant Accessibility, needed only for window cycling
-```
+After `brew upgrade winjump`, run `winjump restart`.
 
 Hotkeys are registered with the system (`RegisterEventHotKey`), so they work without Accessibility or Input Monitoring, and WinJump never sees your other keystrokes.
 
-`winjump install` records the path of the binary you run it with. Install a copy rather than a symlink to `bin/winjump`, or every rebuild will replace the daemon's binary and silently revoke its Accessibility permission. Make sure `~/.local/bin` is on your `PATH`.
+To run a build from source instead, see [Development](#development).
 
 ## Usage
 
@@ -51,11 +41,11 @@ k = Calculator           # an installed app's name works too
 ```
 
 - Keys in `[keymap]` are single letters, case-insensitive. Each key can be bound once.
-- `modifier` must include at least one of `ctrl`, `option` or `cmd`, and is matched exactly: with `ctrl+option`, Ctrl+Option+Shift+key does nothing. If another app already owns a chord, `status` and `check` list the keys that couldn't be registered.
+- `modifier` must include at least one of `ctrl`, `option` or `cmd`, and is matched exactly: with `ctrl+option`, Ctrl+Option+Shift+key does nothing. If another app already owns a chord, `status` lists the keys that couldn't be registered.
 - `#` starts a comment.
 - A binding whose letter is the back key is ignored.
 
-Run `winjump check` after editing. It lists every ignored line with the reason and flags apps that aren't installed.
+`winjump edit` and `winjump status` list every ignored line with the reason and flag apps that aren't installed.
 
 ### Finding bundle IDs
 
@@ -69,15 +59,14 @@ winjump apps chrome       # search installed apps by name or bundle ID
 
 | Command | |
 |---|---|
-| `install` / `uninstall` | Add or remove the launchd agent |
-| `start` / `stop` | Start or stop the daemon via launchd |
-| `reload` | Reload `~/.winjumprc` now (saving it also reloads) |
-| `status [--json]` | Show bindings, or explain why the daemon isn't running |
-| `check` | Check permissions, config and daemon; exits 1 on problems |
-| `trust` | Open Accessibility settings (needed for window cycling) |
-| `edit` | Edit `~/.winjumprc` |
+| `start` | Start now and at login; sets up the launchd agent for this binary |
+| `stop` / `restart` | Stop, or restart (after `brew upgrade`) |
+| `status [--json]` | Daemon state (or why it isn't running), bindings, hotkey conflicts and config problems; exits 1 on problems |
+| `edit` | Edit `~/.winjumprc`, then show any problems |
 | `apps [-i] [name]` | List running or installed apps and their bundle IDs |
-| `daemon` | Run in the foreground (what launchd runs) |
+| `trust` | Open Accessibility settings (needed for window cycling) |
+| `uninstall` | Stop and remove the launchd agent (keeps the config) |
+| `run` | Run in the foreground |
 | `version`, `help` | |
 
 ## Logs
@@ -94,16 +83,25 @@ make debug           # clean -O0 -g build with ASan + UBSan (SANITIZE=undefined 
 make compdb          # compile_commands.json for clangd
 make universal       # arm64 + x86_64 release binary
 make WERROR=1        # warnings as errors, as CI does
-make install         # copy to ~/.local/bin (PREFIX=/usr/local to change)
 ```
+
+To try a build, stop the installed daemon and run yours in the foreground:
+
+```bash
+winjump stop
+./bin/winjump run         # Ctrl+C to quit
+winjump start             # back to the installed one
+```
+
+`./bin/winjump start` instead points the launchd agent at your build.
 
 ### Keeping Accessibility across rebuilds
 
-macOS ties the Accessibility grant to the binary's code signature. Ad-hoc signatures change with every build, so the grant is lost after each `make install`. To avoid that, create a stable local signing identity once:
+macOS ties the Accessibility grant to the binary's code signature. Ad-hoc signatures change with every build, so the grant is lost after each rebuild. To avoid that, create a stable local signing identity once:
 
 ```bash
 scripts/create-signing-cert.sh   # creates 'winjump-dev' in your login keychain
-make clean install && winjump trust
+make clean all && winjump trust
 ```
 
 From then on, `make` signs with `winjump-dev` (override with `SIGN_ID=...`) and the grant survives rebuilds.

@@ -6,6 +6,25 @@ A release is made by adding a section for the new version below and pushing to `
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-02
+
+### Changed
+
+- `winjump start` now sets up the launchd agent itself, so `winjump install` is no longer needed. If the agent points at another binary (say, after switching to Homebrew), `start` repoints it and says so.
+- `winjump status` now covers what `check` did: why the daemon isn't running, each binding's app lookup, hotkeys another app owns, and config problems. It exits 1 on problems.
+- `winjump edit` shows config problems after you save.
+- Running `winjump` with no command prints help instead of starting a foreground daemon; use `winjump run`.
+- Building from source no longer has `make install`; install with Homebrew, or run `./bin/winjump start`.
+
+### Added
+
+- `winjump restart`, for use after `brew upgrade winjump`.
+
+### Removed
+
+- `winjump reload`: the config reloads automatically when saved.
+- `winjump check` and `winjump install` still work for now but are no longer listed; use `status` and `start`.
+
 ## [0.2.0] - 2026-12-02
 
 ### Security
