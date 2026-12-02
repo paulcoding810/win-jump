@@ -2,7 +2,6 @@ CC=clang
 BIN_DIR=bin
 OBJ_DIR=obj
 TARGET=$(BIN_DIR)/winjump
-PREFIX?=$(HOME)/.local
 SIGN_ID?=winjump-dev
 BUNDLE_ID=com.user.winjump
 ARCHS?=
@@ -78,18 +77,10 @@ universal:
 clean:
 	rm -rf $(OBJ_DIR) $(BIN_DIR) compile_commands.json
 
-install: $(TARGET)
-	mkdir -p $(PREFIX)/bin
-	rm -f $(PREFIX)/bin/winjump
-	install -m 755 $(TARGET) $(PREFIX)/bin/winjump
-	@echo ""
-	@echo "Installed $(PREFIX)/bin/winjump."
-	@echo ""
-
 format:
 	clang-format -i src/* tests/*
 
-.PHONY: all debug compdb test universal clean install format
+.PHONY: all debug compdb test universal clean format
 
 $(OBJ_DIR)/main.o: $(wildcard CHANGELOG.md)
 
